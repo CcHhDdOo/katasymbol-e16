@@ -1,0 +1,2 @@
+pillow>=9
+segno>=1.5
