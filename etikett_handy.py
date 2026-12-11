@@ -73,10 +73,32 @@ def _zeilen(text, anzahl):
     return z
 
 
-def _laenge(z, qr, laenge, rolle=None):
+def _laenge(z, qr, laenge, rolle=None, modell="E16"):
+    if modell == "T50":                        # feste Etikettgröße
+        return laenge if laenge > 0 else ((rolle or {}).get("laenge_mm") or 80)
     if laenge < 0:
         return E.passende_laenge(z, qr)
     return laenge or (rolle or {}).get("laenge_mm") or 40
+
+
+async def drucker(_):
+    """Bekannte Drucker (ohne Adressen – die braucht das Handy nicht)."""
+    return web.json_response([{k: d.get(k, "") for k in ("name", "modell", "band", "gehaeuse")}
+                              for d in E.drucker_liste() if d.get("modell") in E.MODELLE])
+
+
+async def band(req):
+    """Eingelegte Bandfarbe eines Druckers ändern (gilt auch für Home Assistant)."""
+    d = await req.json()
+    name, farbe = str(d.get("name", "")), str(d.get("band", "")).lower()
+    if farbe not in E.BANDFARBEN or not any(x["name"] == name for x in E.drucker_liste()):
+        return web.json_response({"fehler": "Unbekannter Drucker oder Farbe"}, status=400)
+    E.band_setzen(name, farbe)
+    return web.json_response({"ok": True})
+
+
+async def farben(_):
+    return web.json_response(list(E.BANDFARBEN))
 
 
 async def modelle(_):
@@ -103,12 +125,13 @@ async def vorschau(req):
         qr = q.get("qr") or None
         if not z and not qr:
             z = ["Vorschau"]
-        laenge = _laenge(z, qr, int(q.get("laenge", -1)))
-        img = E.bild_aus_text(z, laenge, False, qr)
+        modell = q.get("modell", "E16") if q.get("modell") in E.MODELLE else "E16"
+        laenge = _laenge(z, qr, int(q.get("laenge", -1)), None, modell)
+        _, img = E.druckbild(modell, z, laenge, False, qr)
     except Exception as e:
         return web.json_response({"fehler": str(e)}, status=400)
     b = io.BytesIO()
-    img.convert("L").point(lambda v: 255 - v).save(b, "PNG")
+    E.vorschau_bild(img, q.get("band", "weiß")).save(b, "PNG")
     return web.Response(body=b.getvalue(), content_type="image/png",
                         headers={"X-Laenge-mm": str(laenge), "Cache-Control": "no-store"})
 
@@ -124,9 +147,9 @@ def _auftrag(verb, auftrag, melden):
         raise ValueError("Kein Text und kein QR-Inhalt.")
     melden("Rolle abfragen …")
     rolle = p.material() or {}
-    laenge = _laenge(z, qr, int(auftrag.get("laenge", -1)), rolle)
-    img = E.bild_aus_text(z, E.bild_laenge(laenge, p.modell), False, qr)
-    spalten = E.spalten_aus_bild(img) + [bytes(E.BPL)] * (E.NACHLAUF_MM * E.DPMM)
+    laenge = _laenge(z, qr, int(auftrag.get("laenge", -1)), rolle, p.modell)
+    img, _ = E.druckbild(p.modell, z, laenge, False, qr, rolle)
+    spalten = E.druckspalten(p.modell, img)
     melden(f"Druckt {laenge} mm …")
     p.drucken(spalten, int(auftrag.get("dichte", 4)))
     return {"gedruckt": True, "laenge_mm": laenge, "status": p.status()}
@@ -175,6 +198,9 @@ def main():
     app.router.add_get("/", seite)
     app.router.add_get("/vorschau", vorschau)
     app.router.add_get("/modelle", modelle)
+    app.router.add_get("/drucker", drucker)
+    app.router.add_get("/farben", farben)
+    app.router.add_post("/band", band)
     app.router.add_get("/ws", ws_handler)
     app.router.add_get("/{name}", datei)
     web.run_app(app, host="127.0.0.1", port=PORT, print=None)

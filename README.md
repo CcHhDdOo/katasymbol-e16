@@ -1,6 +1,6 @@
 # katasymbol-e16
 
-Print labels on **Katasymbol / SUPVAN E16 and E10** Bluetooth label printers from Linux,
+Print labels on **Katasymbol / SUPVAN E16, E10 and T50M Pro** Bluetooth label printers from Linux,
 without the phone app. Optional **Home Assistant** integration with a dashboard card
 (text field, live preview, history, QR code, battery level) and voice-assistant script,
 plus a **phone print page** for printing on the go (phone ↔ printer via Bluetooth, phone ↔ server via VPN).
@@ -17,7 +17,9 @@ plus a **phone print page** for printing on the go (phone ↔ printer via Blueto
 - Status: battery voltage/percentage, cover open, no roll, …
 - Read/set the printer's auto power-off time
 - PNG preview without printing
-- Models: E16 (tested with two units) and E10 (`--modell E10`)
+- Models: E16 (tested with three units), E10 (`--modell E10`) and T50M Pro (`--modell T50`, 50×80 mm labels)
+- Several printers in `drucker.json`: pick one by name or by the colour of the tape loaded (`--drucker gelb`);
+  the preview is drawn on the tape colour, and the loaded colour can be changed after swapping tapes
 
 ## Requirements
 
@@ -28,6 +30,18 @@ plus a **phone print page** for printing on the go (phone ↔ printer via Blueto
 - Font DejaVu Sans Bold (`fonts-dejavu-core`), or put `DejaVuSans-Bold.ttf` next to the script
 
 Find the printer's address with `bluetoothctl scan on` — it shows up with a name like `T0105A…`.
+
+## Printers (`drucker.json`)
+
+Copy `drucker.beispiel.json` to `drucker.json` next to the script and enter your printers:
+name, model (`E16`, `E10`, `T50`), Bluetooth address, housing colour and the tape colour
+currently loaded. The first entry is the default.
+
+```bash
+./etikett.py --liste                          # list printers (JSON)
+./etikett.py --drucker gelb "Keller"          # print on the printer with yellow tape
+./etikett.py --drucker "E10 blau" --band rot  # tape swapped: remember the new colour (band.json)
+```
 
 ## Usage
 
@@ -52,7 +66,9 @@ export ETIKETT_ADRESSE=AA:BB:CC:DD:EE:FF     # or pass --adresse every time
 | `--vorschau [--ausgabe FILE]` | write a PNG preview instead of printing |
 | `--status [--json]` | printer status, battery, roll |
 | `--test` | also print a frame and a diagonal (alignment check) |
-| `--modell E16\|E10` | printer model (default E16) |
+| `--drucker NAME\|FARBE` | printer from `drucker.json`, by name or tape colour |
+| `--band FARBE` | with `--drucker`: remember the tape colour now loaded |
+| `--modell E16\|E10\|T50` | printer model (default: from `drucker.json`, else E16) |
 | `--debug` | log the protocol to stderr |
 
 ## Home Assistant
@@ -61,11 +77,14 @@ See [`homeassistant/`](homeassistant/):
 
 - `etikettendrucker.yaml` – a package with helpers, shell commands, scripts, automations
   and a battery sensor. Instructions are at the top of the file.
-- `dashboard-abschnitt.yaml` – the dashboard section shown in the screenshot.
+- `dashboard-abschnitt.yaml` – the dashboard section shown in the screenshot, plus a printer
+  selector and a tape-colour selector (after swapping tapes).
 
 Home Assistant runs `etikett.py` itself (`shell_command`), so the machine running HA needs
 Bluetooth. In the official Docker container Python, Pillow and liblzma are already there;
-copy `etikett.py`, `DejaVuSans-Bold.ttf` and the `segno` package folder to `/config/etikett/`.
+copy `etikett.py`, `drucker.json`, `DejaVuSans-Bold.ttf` and the `segno` package folder to `/config/etikett/`.
+If the phone print page runs on the same machine, point both at the same `drucker.json`/`band.json`
+(e.g. symlinks), so a tape colour changed on the phone also shows up in Home Assistant.
 The container needs `network_mode: host` and access to BlueZ (`/run/dbus` mounted).
 
 The script `script.etikett_drucken` is written for an LLM conversation agent ("print a label
@@ -117,13 +136,25 @@ interoperability. No code from the app is included in this repository.
   keep round trips short (matters when relaying through a phone)
 - content is kept 1 mm away from both label edges
 
-Other Katasymbol/SUPVAN models may use the same flow, but only the E16 and E10 have been tested.
+**T50M Pro** (48 mm head, 384 dots) uses the flow known from supvan-cups (`T50PlusPrint`):
+- buffers of 4096 bytes, max. 84 columns, 8-dot margins at both ends in the header,
+  material bits in byte 1 bits 6–7, red density in byte 12
+- up to 4 buffers LZMA-compressed together (≤ 4096 bytes); `0x10` carries the block
+  length and a speed derived from the compressed size
+- no density command, no paper back; wait for "printing" after start
+- the column order is mirrored compared to the E16
+- battery: two cells in series (~7.6 V)
+- the last data-packet ack can arrive late; match replies by their command byte
+
+Other Katasymbol/SUPVAN models may use the same flows, but only the E16, E10 and T50M Pro have been tested.
 
 ---
 
 ## Deutsch
 
-Druckt Etiketten auf dem Katasymbol/SUPVAN E16 und E10 (`--modell E10`) unter Linux per Bluetooth, ohne App.
+Druckt Etiketten auf Katasymbol/SUPVAN E16, E10 und T50M Pro unter Linux per Bluetooth, ohne App.
+Mehrere Drucker stehen in `drucker.json` (Vorlage `drucker.beispiel.json`) und lassen sich per Name oder
+Bandfarbe wählen (`--drucker gelb`); nach einem Bandwechsel `--drucker NAME --band FARBE`.
 Adresse des Druckers mit `--adresse` oder der Umgebungsvariable `ETIKETT_ADRESSE` angeben,
 dann z. B. `./etikett.py "Keller" "Weihnachtsdeko"`. Alle Optionen: `./etikett.py --help`.
 Für Home Assistant liegt im Ordner `homeassistant/` ein fertiges Paket samt Dashboard-Abschnitt

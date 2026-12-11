@@ -9,6 +9,10 @@ cards:
   grid_options:
     columns: full
   entities:
+  - entity: input_select.etikett_drucker
+    name: Drucker
+  - entity: input_select.etikett_band
+    name: Eingelegte Bandfarbe (nach Bandwechsel umstellen)
   - entity: input_text.etikett_text
     name: Text (neue Zeile mit //)
   - entity: input_text.etikett_qr
@@ -20,12 +24,14 @@ cards:
 - type: markdown
   grid_options:
     columns: full
-  content: |-
-    {% set roh = states('input_text.etikett_vorschau') %}{% if roh in ['', 'unknown', 'unavailable'] %}**Vorschau**
+  content: '{% set roh = states(''input_text.etikett_vorschau'') %}{% if roh in ['''', ''unknown'', ''unavailable''] %}**Vorschau**
 
-    <ha-alert alert-type="info">Nach dem Tippen hier antippen – dann erscheint die Vorschau.</ha-alert>{% else %}{% set v = roh.split(' · ') %}{% set mm = v[0].split(' ')[0] | int(50) %}**Vorschau** · {{ v[0] }} · *zum Aktualisieren hier antippen*
 
-    <img src="/local/etikett_vorschau.png?v={{ v[1] if v | count > 1 else 0 }}" width="{{ [mm, 100] | min }}%">{% endif %}
+    <ha-alert alert-type="info">Nach dem Tippen hier antippen – dann erscheint die Vorschau.</ha-alert>{% else %}{% set v = roh.split('' · '') %}{% set mm = v[0].split('' '')[0] | int(50) %}**Vorschau**
+    · {{ v[0] }} · *zum Aktualisieren hier antippen*
+
+
+    <img src="/local/etikett_vorschau.png?v={{ v[1] if v | count > 1 else 0 }}" width="{{ [mm, 100] | min }}%">{% endif %}'
 - type: button
   grid_options:
     columns: full

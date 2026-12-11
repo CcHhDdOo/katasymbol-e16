@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Print labels on the Katasymbol / SUPVAN E16 and E10 label printers from Linux
+"""Print labels on Katasymbol / SUPVAN E16, E10 and T50M Pro label printers from Linux
 (Bluetooth Classic, RFCOMM channel 1, no pairing needed).
 
-Etiketten auf dem Katasymbol/SUPVAN E16 und E10 drucken.
+Etiketten auf Katasymbol/SUPVAN E16, E10 und T50M Pro drucken.
 
 The print protocol was re-implemented independently by studying how the
 official Android app talks to the printer (interoperability). No code from
-the app is included. Frame format/commands as also described in heeen/supvan-cups
-(which targets the T50 series; the E16 needs a different print flow, see README).
+the app is included. Frame format/commands as also described in heeen/supvan-cups.
 
   etikett.py --adresse AA:BB:CC:DD:EE:FF --status
   etikett.py "Keller" --vorschau             nur Vorschau-PNG, nicht drucken
   etikett.py "Keller" "Weihnachten"          drucken (jede Angabe = eine Zeile)
-  etikett.py --modell E10 "Keller"           auf einem E10 drucken
+  etikett.py --drucker gelb "Keller"         Drucker aus drucker.json (Name oder Bandfarbe)
 
-Die Adresse kann statt --adresse auch in der Umgebungsvariable ETIKETT_ADRESSE stehen.
+Drucker stehen in drucker.json (siehe drucker.beispiel.json); alternativ --adresse/--modell
+oder die Umgebungsvariable ETIKETT_ADRESSE.
 """
 import argparse, ctypes, json, os, re, socket, struct, sys, time
 from PIL import Image, ImageDraw, ImageFont
@@ -46,6 +46,8 @@ MODELLE = {
     # vorlauf_mm / rand_rechts_mm: Inhalt 1 mm weiter von den Etikett-Rändern weg
     # (das Bild wird dafür um beides kürzer gerechnet, siehe bild_laenge).
     "E10": {"schnitt": 0, "geteilt": True, "start_warten": True, "vorlauf_mm": 1, "rand_rechts_mm": 1},
+    # T50M Pro: eigener Ablauf (T50PlusPrint, wie heeen/supvan-cups), 48-mm-Kopf, siehe _drucken_t50.
+    "T50": {"schnitt": 0, "geteilt": False, "start_warten": True, "vorlauf_mm": 0, "rand_rechts_mm": 0},
 }
 
 # Befehle
@@ -61,15 +63,17 @@ def akku_aus_antwort(r):
     if len(r) < 26:
         return {}
     v = (r[24] | r[25] << 8) / 1000
+    zellen = 2 if v > 5.5 else 1          # T50M Pro: zwei Zellen in Reihe
+    v_zelle = v / zellen
     punkte = [(3.6, 0), (3.7, 10), (3.8, 35), (3.9, 60), (3.95, 75), (4.1, 100)]
-    if v <= punkte[0][0]:
+    if v_zelle <= punkte[0][0]:
         pr = 0
-    elif v >= punkte[-1][0]:
+    elif v_zelle >= punkte[-1][0]:
         pr = 100
     else:
         for (v1, p1), (v2, p2) in zip(punkte, punkte[1:]):
-            if v1 <= v <= v2:
-                pr = round(p1 + (p2 - p1) * (v - v1) / (v2 - v1))
+            if v1 <= v_zelle <= v2:
+                pr = round(p1 + (p2 - p1) * (v_zelle - v1) / (v2 - v1))
                 break
     return {"akku_v": round(v, 2), "akku_prozent": pr}
 
@@ -96,7 +100,7 @@ class BtVerbindung:
     def __init__(self, adresse=None):
         adresse = adresse or ADRESSE
         if not adresse:
-            raise ValueError("Bluetooth-Adresse fehlt: --adresse AA:BB:CC:DD:EE:FF oder ETIKETT_ADRESSE setzen")
+            raise ValueError("Bluetooth-Adresse fehlt: drucker.json anlegen, --adresse AA:BB:CC:DD:EE:FF oder ETIKETT_ADRESSE setzen")
         for versuch in range(3):
             self.s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
             self.s.settimeout(10)
@@ -158,11 +162,31 @@ class Drucker:
     def _lesen(self, warte=4.0):
         return self.t.lesen(warte)
 
+    def _antwort(self, c, warte=4.0):
+        """Antwortrahmen zum Befehl c; verspätete Antworten früherer Befehle
+        (z. B. die letzte Paketbestätigung beim T50) werden übersprungen."""
+        puf, ende = b"", time.monotonic() + warte
+        while True:
+            rest = ende - time.monotonic()
+            if rest <= 0:
+                return puf
+            neu = self._lesen(rest if not puf else min(rest, 1.0))
+            if not neu:
+                return puf
+            puf += neu
+            i = 0
+            while (i := puf.find(b"\x7e\x5a", i)) >= 0 and i + 4 <= len(puf):
+                n = (puf[i + 2] | puf[i + 3] << 8) + 4
+                rahmen = puf[i:i + n]
+                if len(rahmen) == n and n > 7 and rahmen[7] == c:
+                    return rahmen
+                i += 1
+
     def befehl(self, c, a=0, b=None):
         for _ in range(2):
             self._leeren()
             self.t.senden(_cmd(c, a, b))
-            r = self._lesen()
+            r = self._antwort(c)
             if c != INQUIRY_STA:
                 _log(f"TX {c:02x} {a} {b if b is not None else ''} -> RX {r.hex()}")
             if r or c not in (INQUIRY_STA, CHECK_DEVICE, RETURN_MAT):
@@ -171,7 +195,7 @@ class Drucker:
 
     # ---- Abfragen ----
     def geraetename(self):
-        """Bluetooth-Name aus dem Drucker lesen (Befehl 0x16), z. B. „T0088E2402021378“."""
+        """Bluetooth-Name aus dem Drucker lesen (Befehl 0x16), z. B. „T0088E…“."""
         r = self.befehl(RD_DEV_NAME)
         if len(r) < 9 or r[7] != RD_DEV_NAME:
             return None
@@ -211,7 +235,9 @@ class Drucker:
 
     # ---- Druck (T16Print.doPrint) ----
     def drucken(self, spalten, dichte=4):
-        """spalten: je BPL Bytes, eine pro 1/8 mm Bandlänge."""
+        """spalten: je BPL Bytes (T50: 48), eine pro 1/8 mm Bandlänge."""
+        if self.modell == "T50":
+            return self._drucken_t50(spalten, dichte)
         if self.m["geteilt"] is None:
             name = self.geraetename() or ""
             self.geteilt = "E" in name[1:]
@@ -273,6 +299,60 @@ class Drucker:
             st = self.status()
             if st is None or (not st["druckt"] and not st["beschaeftigt"]):
                 break
+
+    # ---- T50M Pro (T50PlusPrint.doPrint) ----
+    def _warten(self, bedingung, sekunden, was, takt=0.1):
+        ende = time.monotonic() + sekunden
+        while True:
+            st = self.status()
+            if st is None:
+                raise RuntimeError("Statusabfrage fehlgeschlagen")
+            for k in ("etikett_fehler", "rolle_leer", "deckel_offen", "keine_rolle"):
+                if st[k]:
+                    raise RuntimeError(f"Drucker meldet: {k} (beim Warten auf {was})")
+            if bedingung(st):
+                return st
+            if time.monotonic() > ende:
+                raise RuntimeError(f"Zeitüberschreitung beim Warten auf {was}")
+            time.sleep(takt)
+
+    def _drucken_t50(self, spalten, dichte):
+        bloecke, tempo = _t50_bloecke(_t50_puffer(spalten, dichte))
+        _log(f"T50: {len(spalten)} Spalten -> Blöcke {[(len(z), n) for z, n in bloecke]}, Tempo {tempo}")
+        if not self.befehl(CHECK_DEVICE):
+            raise RuntimeError("Drucker antwortet nicht")
+        self._warten(lambda st: not st["beschaeftigt"] and not st["druckt"], 6, "Bereitschaft")
+        if not self.befehl(START_PRINT, 0):
+            raise RuntimeError("Druckstart fehlgeschlagen")
+        self._warten(lambda st: st["druckt"], 6, "Druckbeginn")
+        for z, _ in bloecke:
+            try:
+                self._warten(lambda st: not st["puffer_voll"], 15, "freien Puffer", 0.02)
+            except RuntimeError:
+                self.befehl(STOP_PRINT)
+                raise
+            n = (len(z) + 499) // 500
+            if not self.befehl(NEXT_ZIPPEDBULK, 512, n):
+                raise RuntimeError("Übertragungsstart ohne Antwort")
+            for i in range(n):
+                p = bytearray(506)
+                p[0:2] = b"\xAA\xBB"; p[4] = i; p[5] = n
+                stueck = z[i * 500:(i + 1) * 500]
+                p[6:6 + len(stueck)] = stueck
+                q = sum(p[4:506]); p[2] = q & 255; p[3] = (q >> 8) & 255
+                self._leeren()
+                self.t.senden(bytes([0x7E, 0x5A, 0xFC, 0x01, 0x10, 0x02]) + bytes(p))
+                if i < n - 1:                    # letzte Bestätigung kommt spät – nicht warten
+                    r = self._lesen()
+                    if not r:
+                        raise RuntimeError(f"Datenpaket {i + 1} nicht bestätigt")
+            time.sleep(0.02)
+            self._leeren()
+            if not self.befehl(BUF_FULL, len(z), tempo):
+                raise RuntimeError("BUF_FULL ohne Antwort")
+        st = self._warten(lambda st: not st["druckt"] and not st["beschaeftigt"], 30, "Druckende")
+        if st["puffer_voll"]:
+            raise RuntimeError("Drucker hat mit Daten im Puffer aufgehört – Etikett unvollständig")
 
     def _uebertragen(self, z):
         """T16Print.transfer: DMA-Start, 500-Byte-Pakete (jedes bestätigt), BUF_FULL."""
@@ -339,6 +419,118 @@ def _puffer(spalten, dichte, schnitt=1):
         b[0] = s & 255; b[1] = (s >> 8) & 255
         aus.append(bytes(b))
     return aus, zurueck
+
+
+# ---------- T50M Pro: Puffer (4096 Bytes, Ränder 8 Punkte) und Blöcke ----------
+T50_KOPF, T50_BPL, T50_PUF, T50_RAND = 384, 48, 4096, 8
+T50_MAX_SPALTEN = 4074 // T50_BPL           # 84 Spalten je Puffer
+_T50_TEMPO = [(3000, 10), (2800, 15), (2500, 20), (2000, 25), (1500, 40), (1000, 45), (500, 55)]
+
+
+def _t50_puffer(spalten, dichte):
+    gesamt = len(spalten)
+    nutz = max(1, gesamt - 2 * T50_RAND)
+    stuecke, start = [], 0
+    while start < nutz:
+        n = min(T50_MAX_SPALTEN, nutz - start)
+        stuecke.append((start, n)); start += n
+    aus = []
+    for i, (start, n) in enumerate(stuecke):
+        letzt = i == len(stuecke) - 1
+        b = bytearray(T50_PUF)
+        b[2] = (2 if i == 0 else 0) | (4 | 8 if letzt else 0)
+        b[3] = ((dichte & 15) << 2) | (1 << 6)          # Nodu, Mat = 1 (Bits 6–7)
+        b[4:6] = struct.pack("<H", n)
+        b[6] = T50_BPL
+        b[8:10] = struct.pack("<H", T50_RAND)
+        b[10:12] = struct.pack("<H", T50_RAND)
+        b[12] = dichte & 15
+        daten = b"".join(spalten[T50_RAND + start:T50_RAND + start + n])
+        b[14:14 + len(daten)] = daten
+        ende = min(n * T50_BPL + 14, T50_PUF)
+        q = sum(b[2:14]) + sum(b[k] for k in range(255, ende, 256))
+        b[0:2] = struct.pack("<H", q & 0xFFFF)
+        aus.append(bytes(b))
+    return aus
+
+
+def _t50_bloecke(puffer):
+    """Bis zu 4 Puffer zusammen komprimieren, solange ≤ 4096 Bytes; Tempo nach Datenmenge."""
+    bloecke, tempo, rest = [], 60, list(puffer)
+    while rest:
+        n = min(4, len(rest))
+        while True:
+            z = _lzma(b"".join(rest[:n]))
+            if len(z) <= T50_PUF:
+                break
+            if n == 1:
+                raise RuntimeError("Druckbild zu dicht für einen Puffer")
+            n -= 1
+        je = len(z) // n
+        tempo = min(tempo, next((t for m, t in _T50_TEMPO if je > m), 60))
+        bloecke.append((z, n)); rest = rest[n:]
+    return bloecke, tempo
+
+
+def t50_spalten(img):
+    """Bild 384 Punkte breit (Kopf), Höhe = Bandlänge: je Bildzeile eine Spalte, Bits LSB-first."""
+    assert img.size[0] == T50_KOPF
+    umkehr = bytes(int(f"{i:08b}"[::-1], 2) for i in range(256))
+    roh = img.convert("1").tobytes().translate(umkehr)
+    return [roh[k:k + T50_BPL] for k in range(0, len(roh), T50_BPL)]
+
+
+def bild_t50(zeilen, laenge_mm, breite_mm=50, test=False, qr=None):
+    """Querformat auf dem 48-mm-Kopf: Text läuft entlang des Bandes; Rückgabe schon gedreht
+    (Breite = Kopf, Höhe = Bandlänge)."""
+    L = laenge_mm * DPMM
+    H = min(T50_KOPF, breite_mm * DPMM)
+    rand = 3 * DPMM
+    img = Image.new("1", (L, T50_KOPF), 0)
+    oben = (T50_KOPF - H) // 2
+    d = ImageDraw.Draw(img)
+    if test:
+        d.rectangle([T50_RAND, oben + rand // 2, L - 1 - T50_RAND, oben + H - 1 - rand // 2], outline=1, width=3)
+        d.line([T50_RAND, oben + rand // 2, L - 1 - T50_RAND, oben + H - 1 - rand // 2], fill=1, width=3)
+    x0 = rand
+    if qr:
+        import segno
+        q = segno.make(qr, error="m", micro=False, boost_error=True)
+        m = [list(z) for z in q.matrix_iter(border=0)]
+        s = (H - 2 * rand) // len(m)
+        g = len(m) * s
+        qx = rand if zeilen else (L - g) // 2
+        qy = oben + (H - g) // 2
+        for y, zeile in enumerate(m):
+            for x, v in enumerate(zeile):
+                if v:
+                    d.rectangle([qx + x * s, qy + y * s, qx + x * s + s - 1, qy + y * s + s - 1], fill=1)
+        x0 = qx + g + rand
+    if zeilen:
+        platz_b = L - x0 - rand
+        f, boxen, hoehe = _schrift_fuer(d, zeilen, platz_b, H - 2 * rand)
+        y = oben + (H - hoehe) // 2
+        for z, b in zip(zeilen, boxen):
+            x = x0 + (platz_b - (b[2] - b[0])) // 2 - b[0]
+            d.text((x, y - b[1]), z, font=f, fill=1)
+            y += b[3] - b[1] + 4
+    # Der T50 legt die Spalten in umgekehrter Richtung ab als der E16 – sonst spiegelverkehrt.
+    return img.transpose(Image.FLIP_LEFT_RIGHT).rotate(90, expand=True)
+
+
+def druckbild(modell, zeilen, laenge_mm, test=False, qr=None, rolle=None):
+    """(Bild fürs Druckwerk, Bild für die Vorschau im Querformat)."""
+    if modell == "T50":
+        img = bild_t50(zeilen, laenge_mm, (rolle or {}).get("breite_mm") or 50, test, qr)
+        return img, img.rotate(-90, expand=True).transpose(Image.FLIP_LEFT_RIGHT)
+    img = bild_aus_text(zeilen, bild_laenge(laenge_mm, modell), test, qr)
+    return img, img
+
+
+def druckspalten(modell, img):
+    if modell == "T50":
+        return t50_spalten(img)
+    return spalten_aus_bild(img) + [bytes(BPL)] * (NACHLAUF_MM * DPMM)
 
 
 # ---------- LZMA ohne Endmarke (LzmaUtils.LzmaEncode) ----------
@@ -486,6 +678,70 @@ def bild_aus_text(zeilen, laenge_mm, test=False, qr=None):
     return img
 
 
+# ---------- Druckerliste (drucker.json neben dem Programm) ----------
+BANDFARBEN = {"weiß": (255, 255, 255), "gelb": (250, 214, 40), "blau": (90, 160, 225),
+              "rot": (225, 60, 60), "grün": (110, 200, 110), "pink": (245, 150, 190),
+              "transparent": (225, 225, 225), "silber": (200, 200, 205), "gold": (215, 180, 90)}
+
+
+def drucker_liste():
+    pfad = os.environ.get("ETIKETT_DRUCKER") or os.path.join(_HIER, "drucker.json")
+    try:
+        with open(pfad, encoding="utf-8") as f:
+            liste = json.load(f)
+    except FileNotFoundError:
+        return []
+    try:
+        with open(_band_pfad(), encoding="utf-8") as f:
+            band = json.load(f)
+    except (FileNotFoundError, ValueError):
+        band = {}
+    for d in liste:
+        d["band"] = band.get(d["name"], d.get("band", "weiß"))
+    return liste
+
+
+def _band_pfad():
+    return os.environ.get("ETIKETT_BAND") or os.path.join(_HIER, "band.json")
+
+
+def band_setzen(name, farbe):
+    """Eingelegte Bandfarbe eines Druckers merken (überschreibt drucker.json)."""
+    try:
+        with open(_band_pfad(), encoding="utf-8") as f:
+            z = json.load(f)
+    except (FileNotFoundError, ValueError):
+        z = {}
+    z[name] = farbe.strip().lower()
+    with open(_band_pfad(), "w", encoding="utf-8") as f:
+        json.dump(z, f, ensure_ascii=False, indent=1)
+
+
+def drucker_waehlen(wahl=None):
+    """Drucker nach Name oder Bandfarbe („gelb“) aus der Liste; ohne Angabe der erste."""
+    liste = drucker_liste()
+    if not wahl:
+        return liste[0] if liste else None
+    w = wahl.strip().lower()
+    for feld in ("name", "band", "bt", "adresse"):
+        for d in liste:
+            if str(d.get(feld, "")).lower() == w:
+                return d
+    for d in liste:                                  # „gelbes Band“, „E16 Schwarz“ …
+        if d.get("band") and d["band"].lower() in w:
+            return d
+    raise ValueError(f"Kein Drucker „{wahl}“ – vorhanden: " +
+                     ", ".join(f"{d['name']} ({d.get('band', '?')}es Band)" for d in liste))
+
+
+def vorschau_bild(img, band="weiß"):
+    """Druckbild (1 = schwarz) als Vorschau auf der Bandfarbe."""
+    farbe = BANDFARBEN.get((band or "weiß").lower(), BANDFARBEN["weiß"])
+    hinter = Image.new("RGB", img.size, farbe)
+    hinter.paste((20, 20, 20), mask=img.convert("L"))
+    return hinter
+
+
 def spalten_aus_bild(img):
     """Spaltenweise packen (Spalte = Position entlang des Bandes),
     Bit (y & 7) in Byte y >> 3 (wie ImgConverter.GetBytes)."""
@@ -502,7 +758,7 @@ def spalten_aus_bild(img):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Etiketten auf dem Katasymbol E16/E10 drucken")
+    ap = argparse.ArgumentParser(description="Etiketten auf Katasymbol E16/E10/T50M Pro drucken")
     ap.add_argument("zeilen", nargs="*", help="Text, jede Angabe eine Zeile")
     ap.add_argument("--text", help='Text in einem Stück, Zeilen getrennt durch "|" (für Home Assistant)')
     ap.add_argument("--qr", help="Inhalt für einen QR-Code (Link, Text …), links neben dem Text")
@@ -514,27 +770,47 @@ def main():
     ap.add_argument("--laenge", type=int, default=0, help="Etikettlänge mm (0 = aus Rolle, -1 = passend zum Text)")
     ap.add_argument("--zeilen", dest="anzahl", type=int, default=0, choices=range(0, 4), help="Zeilenzahl erzwingen (0 = wie angegeben)")
     ap.add_argument("--dichte", type=int, default=4, choices=range(1, 8), help="1–7")
-    ap.add_argument("--modell", default="E16", choices=sorted(MODELLE), help="Druckermodell")
-    ap.add_argument("--adresse", help="Bluetooth-Adresse des Druckers (sonst ETIKETT_ADRESSE)")
+    ap.add_argument("--drucker", help="Drucker aus drucker.json: Name oder Bandfarbe (z. B. gelb)")
+    ap.add_argument("--liste", action="store_true", help="Drucker aus drucker.json als JSON ausgeben")
+    ap.add_argument("--band", metavar="FARBE", help="mit --drucker: eingelegte Bandfarbe merken (weiß, gelb, blau …)")
+    ap.add_argument("--modell", choices=sorted(MODELLE), help="Druckermodell (sonst aus drucker.json bzw. E16)")
+    ap.add_argument("--adresse", help="Bluetooth-Adresse des Druckers (sonst drucker.json / ETIKETT_ADRESSE)")
     ap.add_argument("--abschaltzeit", type=int, metavar="SEKUNDEN", help="automatische Abschaltung setzen (Werk: 600)")
     ap.add_argument("--debug", action="store_true")
     a = ap.parse_args()
     if SCHRIFT is None:
         sys.exit("Schrift DejaVuSans-Bold.ttf nicht gefunden – neben das Programm legen oder ETIKETT_SCHRIFT setzen.")
+    if a.band:
+        d = drucker_waehlen(a.drucker)
+        band_setzen(d["name"], a.band)
+        print(f"{d['name']}: {a.band}es Band")
+        return
+    if a.liste:
+        print(json.dumps(drucker_liste(), ensure_ascii=False))
+        return
+    d = drucker_waehlen(a.drucker) if (a.drucker or not a.adresse) else None
+    a.adresse = a.adresse or (d or {}).get("adresse") or ADRESSE
+    a.modell = a.modell or (d or {}).get("modell") or "E16"
+    band = (d or {}).get("band", "weiß")
+    if a.modell not in MODELLE:
+        sys.exit(f"Modell {a.modell} wird (noch) nicht unterstützt")
     global DEBUG
     DEBUG = a.debug
     if a.text:
         a.zeilen += [z.strip() for z in a.text.replace("\\n", "|").split("|") if z.strip()]
     a.zeilen = zeilen_verteilen(a.zeilen, a.anzahl)
     if len(a.zeilen) > 3:
-        sys.exit("Höchstens 3 Zeilen passen auf das 12-mm-Band.")
+        sys.exit("Höchstens 3 Zeilen passen auf das Band.")
 
     if a.vorschau:
         z = a.zeilen or ([] if a.qr else ["TEST"])
-        laenge = passende_laenge(z, a.qr) if a.laenge < 0 else (a.laenge or 40)
-        img = bild_aus_text(z, laenge, a.test, a.qr)
+        if a.modell == "T50":
+            laenge = a.laenge if a.laenge > 0 else 80
+        else:
+            laenge = passende_laenge(z, a.qr) if a.laenge < 0 else (a.laenge or 40)
+        _, img = druckbild(a.modell, z, laenge, a.test, a.qr)
         ziel = a.ausgabe or os.path.join(os.path.dirname(os.path.realpath(__file__)), "vorschau.png")
-        img.convert("L").point(lambda v: 255 - v).save(ziel)
+        vorschau_bild(img, band).save(ziel)
         print(f"{laenge} mm")
         return
 
@@ -553,10 +829,12 @@ def main():
             print("Abschaltzeit:", p.abschaltzeit(), "s")
             return
         m = p.material() or {}
-        laenge = passende_laenge(a.zeilen, a.qr) if a.laenge < 0 else (a.laenge or m.get("laenge_mm") or 40)
-        img = bild_aus_text(a.zeilen, bild_laenge(laenge, a.modell), a.test, a.qr)
-        spalten = spalten_aus_bild(img) + [bytes(BPL)] * (NACHLAUF_MM * DPMM)
-        p.drucken(spalten, a.dichte)
+        if a.modell == "T50":                       # Etiketten mit fester Größe
+            laenge = a.laenge if a.laenge > 0 else (m.get("laenge_mm") or 80)
+        else:
+            laenge = passende_laenge(a.zeilen, a.qr) if a.laenge < 0 else (a.laenge or m.get("laenge_mm") or 40)
+        img, _ = druckbild(a.modell, a.zeilen, laenge, a.test, a.qr, m)
+        p.drucken(druckspalten(a.modell, img), a.dichte)
         print("gedruckt")
         try:
             print("STATUS " + json.dumps(p.status() or {}))

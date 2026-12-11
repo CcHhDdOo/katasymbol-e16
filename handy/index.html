@@ -62,7 +62,7 @@
 <div id="meldung"></div>
 
 <details id="einstellungen">
-  <summary>Drucker verwalten</summary>
+  <summary>Drucker verwalten (auch Bandfarbe)</summary>
   <p><small>Drucker einschalten und zuerst in den <b>Android-Bluetooth-Einstellungen koppeln</b>
   (Name beginnt mit „T0…“, z. B. T0105A…). Die Katasymbol-App koppelt nicht – ohne Kopplung zeigt Chrome
   „Kein Gerät gefunden“. Chrome braucht unter Android die Berechtigungen <b>Geräte in der Nähe</b> und
@@ -76,6 +76,7 @@
 "use strict";
 const SPP = "00001101-0000-1000-8000-00805f9b34fb";
 let MODELLE = ["E16", "E10"];
+let BEKANNT = [], FARBEN = ["weiß", "gelb", "blau"];   // Druckerliste vom Server (drucker.json): name, modell, band, gehaeuse
 const $ = id => document.getElementById(id);
 let ports = [];
 
@@ -86,26 +87,65 @@ function namenSpeichern(n) { localStorage.setItem("drucker", JSON.stringify(n));
 async function druckerLaden() {
   ports = "serial" in navigator ? await navigator.serial.getPorts() : [];
   const n = namen();
-  while (n.length < ports.length) n.push({ name: `Drucker ${n.length + 1}`, modell: "E16" });
+  while (n.length < ports.length) n.push({ name: `Drucker ${n.length + 1}`, modell: "E16", band: "weiß" });
   namenSpeichern(n);
   const wahl = $("drucker"), vorher = localStorage.getItem("gewaehlt") || "0";
   wahl.innerHTML = ports.length ? "" : "<option value=''>– erst unten hinzufügen –</option>";
-  ports.forEach((_, i) => wahl.add(new Option(`${n[i].name} (${n[i].modell})`, i)));
+  ports.forEach((_, i) => wahl.add(new Option(`${n[i].name} · ${bandText(bandVon(n[i]))}`, i)));
   if (ports.length) wahl.value = Math.min(+vorher, ports.length - 1);
   const liste = $("liste");
   liste.innerHTML = "";
   ports.forEach((p, i) => {
     const z = document.createElement("div"); z.className = "drucker";
-    const name = Object.assign(document.createElement("input"), { value: n[i].name });
-    const mod = document.createElement("select");
-    MODELLE.forEach(m => mod.add(new Option(m, m))); mod.value = n[i].modell;
     const weg = Object.assign(document.createElement("button"), { textContent: "Entfernen" });
-    name.onchange = () => { const a = namen(); a[i].name = name.value; namenSpeichern(a); druckerLaden(); };
-    mod.onchange = () => { const a = namen(); a[i].modell = mod.value; namenSpeichern(a); druckerLaden(); };
     weg.onclick = async () => { await p.forget(); const a = namen(); a.splice(i, 1); namenSpeichern(a); druckerLaden(); };
-    z.append(name, mod, weg); liste.append(z);
+    if (BEKANNT.length) {
+      // Welcher Drucker ist das? Auswahl aus der Liste am Server (Gehäuse- und Bandfarbe)
+      const wer = document.createElement("select"); wer.style.flex = "3";
+      if (!BEKANNT.some(d => d.name === n[i].name)) wer.add(new Option("– welcher Drucker? –", ""));
+      BEKANNT.forEach(d => wer.add(new Option(
+        `${d.name}${d.gehaeuse ? ` (Gehäuse ${d.gehaeuse})` : ""} – ${bandText(d.band)}`, d.name)));
+      wer.value = BEKANNT.some(d => d.name === n[i].name) ? n[i].name : "";
+      wer.onchange = () => {
+        const d = BEKANNT.find(x => x.name === wer.value); if (!d) return;
+        const a = namen(); a[i] = { name: d.name, modell: d.modell, band: d.band }; namenSpeichern(a); async function listeLaden() {
+  BEKANNT = await fetch("drucker").then(r => r.ok ? r.json() : []).catch(() => []);
+}
+fetch("farben").then(r => r.json()).then(f => { FARBEN = f; }).catch(() => {})
+  .then(listeLaden).then(() => { druckerLaden(); vorschau(); });
+fetch("modelle").then(r => r.json()).then(m => { MODELLE = m; }).catch(() => {});
+      };
+      z.append(wer);
+      if (bekannt(n[i])) {
+        // eingelegte Bandfarbe umstellen (gilt auch für Home Assistant)
+        const farbe = document.createElement("select"); farbe.style.flex = "1";
+        FARBEN.forEach(f => farbe.add(new Option(f, f)));
+        farbe.value = bandVon(n[i]);
+        farbe.onchange = async () => {
+          const r = await fetch("band", { method: "POST", headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify({ name: n[i].name, band: farbe.value }) });
+          if (!r.ok) { melden("Bandfarbe nicht gespeichert", "fehler"); return; }
+          await listeLaden(); druckerLaden(); vorschau();
+        };
+        z.append(farbe);
+      }
+      z.append(weg);
+    } else {
+      const name = Object.assign(document.createElement("input"), { value: n[i].name });
+      const mod = document.createElement("select");
+      MODELLE.forEach(m => mod.add(new Option(m, m))); mod.value = n[i].modell;
+      name.onchange = () => { const a = namen(); a[i].name = name.value; namenSpeichern(a); druckerLaden(); };
+      mod.onchange = () => { const a = namen(); a[i].modell = mod.value; namenSpeichern(a); druckerLaden(); };
+      z.append(name, mod, weg);
+    }
+    liste.append(z);
   });
 }
+
+function bandText(b) { return b ? `${b}es Band` : "Band ?"; }
+function bekannt(n) { return BEKANNT.find(d => d.name === n?.name); }
+function bandVon(n) { return bekannt(n)?.band || n?.band || "weiß"; }
+function gewaehlterDrucker() { const n = namen()[+$("drucker").value]; return n ? { ...n, band: bandVon(n) } : {}; }
 
 $("hinzu").onclick = async () => {
   try {
@@ -113,14 +153,17 @@ $("hinzu").onclick = async () => {
     await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [SPP] });
     await druckerLaden();
     $("drucker").value = ports.length - 1; $("drucker").onchange();
+    $("einstellungen").open = true;
+    melden("Neu hinzugefügt – bitte unten auswählen, welcher Drucker das ist.");
   } catch (e) { if (e.name !== "NotFoundError") melden(e.message, "fehler"); }
 };
-$("drucker").onchange = () => localStorage.setItem("gewaehlt", $("drucker").value);
+$("drucker").onchange = () => { localStorage.setItem("gewaehlt", $("drucker").value); vorschau(); };
 
 // ---------- Vorschau ----------
 let vorschauTimer;
 function parameter() {
-  return { text: $("text").value, qr: $("qr").value.trim(),
+  return { text: $("text").value, qr: $("qr").value.trim(), band: gewaehlterDrucker().band || "weiß",
+           modell: gewaehlterDrucker().modell || "E16",
            zeilen: +$("zeilen").value, laenge: +$("laenge-wahl").value };
 }
 function vorschau() {

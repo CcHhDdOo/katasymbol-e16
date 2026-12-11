@@ -1,10 +1,11 @@
-# Katasymbol E16 – Home-Assistant-Paket
+# Katasymbol E16 / E10 / T50M Pro – Home-Assistant-Paket
 # Diese Datei als /config/packages/etikettendrucker.yaml ablegen und in configuration.yaml
 #   homeassistant:
 #     packages: !include_dir_named packages
 # eintragen. Außerdem nötig (siehe README):
 #   - etikett.py, DejaVuSans-Bold.ttf und segno nach /config/etikett/ kopieren
-#   - AA:BB:CC:DD:EE:FF unten durch die Bluetooth-Adresse des Druckers ersetzen
+#   - drucker.json (Vorlage: drucker.beispiel.json) mit Name, Modell, Adresse und Bandfarbe
+#     jedes Druckers nach /config/etikett/ legen; die Auswahl auf dem Dashboard füllt sich beim Start
 #   - Integration "Lokale To-do-Liste" mit dem Namen "Etikett-Verlauf" anlegen (-> todo.etikett_verlauf)
 #   - Ordner /config/www anlegen (für das Vorschaubild), danach HA neu starten
 
@@ -26,6 +27,24 @@ input_text:
     icon: mdi:image-outline
     max: 100
 input_select:
+  etikett_drucker:
+    name: Etikettendrucker
+    icon: mdi:printer
+    options:
+    - Drucker · weißes Band
+  etikett_band:
+    name: Bandfarbe im Etikettendrucker
+    icon: mdi:palette
+    options:
+    - weiß
+    - gelb
+    - blau
+    - rot
+    - grün
+    - pink
+    - transparent
+    - silber
+    - gold
   etikett_zeilen:
     name: Etikett-Zeilen
     icon: mdi:format-line-spacing
@@ -52,34 +71,36 @@ input_select:
     icon: mdi:history
     options:
     - –
-
 shell_command:
-  etikett_drucken: "python3 /config/etikett/etikett.py --adresse AA:BB:CC:DD:EE:FF --laenge {{ laenge | int(0) }} --zeilen {{ zeilen | int(0) }} --qr '{{ qr | default('') }}' --text '{{ text }}'"
-  etikett_status: "python3 /config/etikett/etikett.py --adresse AA:BB:CC:DD:EE:FF --status --json"
-  etikett_vorschau: "python3 /config/etikett/etikett.py --adresse AA:BB:CC:DD:EE:FF --vorschau --ausgabe /config/www/etikett_vorschau.png --laenge {{ laenge | int(0) }} --zeilen {{ zeilen | int(0) }} --qr '{{ qr | default('') }}' --text '{{ text }}'"
-
+  etikett_drucken: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --laenge {{ laenge | int(0) }} --zeilen {{ zeilen | int(0) }} --qr '{{ qr | default('') }}' --text '{{ text
+    }}'
+  etikett_status: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --status --json
+  etikett_vorschau: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --vorschau --ausgabe /config/www/etikett_vorschau.png --laenge {{ laenge | int(0) }} --zeilen {{ zeilen | int(0)
+    }} --qr '{{ qr | default('') }}' --text '{{ text }}'
+  etikett_band: python3 /config/etikett/etikett.py --drucker '{{ drucker }}' --band '{{ band }}'
+  etikett_liste: python3 /config/etikett/etikett.py --liste
 template:
-  # Etikettendrucker-Akku (10.12.2026): Skripte etikett_drucken / etikett_status_abfragen
-  # feuern das Ereignis etikett_status, der Wert bleibt bis zur nächsten Abfrage stehen.
-  - trigger:
-      - trigger: event
-        event_type: etikett_status
-    sensor:
-      - name: "Etikettendrucker Akku"
-        unique_id: etikettendrucker_akku
-        unit_of_measurement: "%"
-        device_class: battery
-        state: "{{ trigger.event.data.akku_prozent }}"
-        attributes:
-          spannung: "{{ '%.2f' | format(trigger.event.data.akku_v | float(0)) | replace('.', ',') }} V"
-          stand: "{{ now().strftime('%d.%m. %H:%M') }}"
-          akku_schwach: "{{ trigger.event.data.akku_schwach | default(false) }}"
-
+- trigger:
+  - trigger: event
+    event_type: etikett_status
+  sensor:
+  - name: Etikettendrucker Akku
+    unique_id: etikettendrucker_akku
+    unit_of_measurement: '%'
+    device_class: battery
+    state: '{{ trigger.event.data.akku_prozent }}'
+    attributes:
+      spannung: '{{ ''%.2f'' | format(trigger.event.data.akku_v | float(0)) | replace(''.'', '','') }} V'
+      stand: '{{ now().strftime(''%d.%m. %H:%M'') }}'
+      akku_schwach: '{{ trigger.event.data.akku_schwach | default(false) }}'
 script:
   etikett_drucken:
     alias: Etikett drucken
     icon: mdi:label-outline
-    description: 'Druckt ein Etikett auf dem Etikettendrucker (Katasymbol E16, 12 mm breites Band, höchstens 3 kurze Zeilen, mehrere Zeilen mit "|" trennen, z. B. "Keller|Weihnachtsdeko"). WICHTIG: Vor dem Aufruf dem Benutzer den genauen Text vorlesen und fragen, ob gedruckt werden soll (z. B. "Ich drucke: Keller, Weihnachtsdeko. Soll ich drucken?"). Erst nach ausdrücklicher Zustimmung ("ja", "drucken") aufrufen. Bei ok=false die meldung sinngemäß sagen (z. B. Drucker ausgeschaltet).'
+    description: 'Druckt ein Etikett auf einem Etikettendrucker (E16/E10: 12 mm breites Band, höchstens 3 kurze Zeilen; T50M Pro: Etiketten 50×80 mm). Mehrere Zeilen mit "|" trennen, z. B. "Keller|Weihnachtsdeko".
+      Ohne Angabe druckt der auf der Startseite gewählte Drucker; nennt der Benutzer eine Bandfarbe (gelb, blau, weiß) oder einen Drucker, das Feld drucker setzen. WICHTIG: Vor dem Aufruf dem Benutzer den
+      genauen Text vorlesen und fragen, ob gedruckt werden soll (z. B. "Ich drucke: Keller, Weihnachtsdeko. Soll ich drucken?"). Erst nach ausdrücklicher Zustimmung ("ja", "drucken") aufrufen. Bei ok=false
+      die meldung sinngemäß sagen (z. B. Drucker ausgeschaltet).'
     mode: single
     fields:
       text:
@@ -108,12 +129,20 @@ script:
         description: Inhalt für einen QR-Code links neben dem Text (Link, Text, WLAN), nur wenn gewünscht.
         selector:
           text: {}
+      drucker:
+        name: Drucker oder Bandfarbe
+        description: 'Nur wenn der Benutzer es nennt: Bandfarbe ("gelb", "blau", "weiß") oder Druckername aus drucker.json. Sonst weglassen.'
+        selector:
+          text: {}
     sequence:
     - variables:
+        d: '{% if drucker is defined and drucker | trim %}{{ drucker | replace("''", '''') | trim }}{% else %}{% set s = states(''input_select.etikett_drucker'') %}{{ s.split('' · '')[0] if '' · '' in s
+          else '''' }}{% endif %}'
         t: '{{ (text | default('''')) | replace(''"'', '''') | replace("''", '''') | replace(''\\'', '''') | trim }}'
         q: '{{ (qr | default('''')) | replace("''", '''') | trim }}'
     - action: shell_command.etikett_drucken
       data:
+        drucker: '{{ d }}'
         text: '{{ t }}'
         qr: '{{ q }}'
         laenge: '{{ laenge | default(0) | int(0) }}'
@@ -138,13 +167,15 @@ script:
     - variables:
         antwort:
           ok: '{{ erg is defined and erg.returncode == 0 }}'
-          meldung: '{% if erg is not defined %}Druckbefehl konnte nicht ausgeführt werden {%- elif erg.returncode == 0 %}gedruckt: {{ t }} {%- else %}{{ (erg.stderr | default('''', true)).strip().split(''\n'') | last }}{% endif %}'
+          meldung: '{% if erg is not defined %}Druckbefehl konnte nicht ausgeführt werden {%- elif erg.returncode == 0 %}gedruckt: {{ t }} {%- else %}{{ (erg.stderr | default('''', true)).strip().split(''\n'')
+            | last }}{% endif %}'
     - stop: fertig
       response_variable: antwort
   etikett_feld_drucken:
     alias: Etikett aus Textfeld drucken
     icon: mdi:printer
-    description: Druckt den Text aus input_text.etikett_text (Startseite, neue Zeile mit "//") mit Zeilenzahl aus input_select.etikett_zeilen und Länge aus input_select.etikett_lange. Der Verlauf wird vom Skript etikett_drucken gepflegt (Liste todo.etikett_verlauf).
+    description: Druckt den Text aus input_text.etikett_text (Startseite, neue Zeile mit "//") mit Zeilenzahl aus input_select.etikett_zeilen und Länge aus input_select.etikett_lange. Der Verlauf wird vom
+      Skript etikett_drucken gepflegt (Liste todo.etikett_verlauf).
     mode: single
     sequence:
     - delay:
@@ -219,6 +250,7 @@ script:
       - stop: kein Text
     - action: shell_command.etikett_vorschau
       data:
+        drucker: '{% set s = states(''input_select.etikett_drucker'') %}{{ s.split('' · '')[0] if '' · '' in s else '''' }}'
         text: '{{ t if roh not in [''unknown'', ''unavailable''] else '''' }}'
         qr: '{{ q if q not in [''unknown'', ''unavailable''] else '''' }}'
         zeilen: '{{ z }}'
@@ -229,11 +261,13 @@ script:
       target:
         entity_id: input_text.etikett_vorschau
       data:
-        value: '{{ (erg.stdout | default('''') | trim) if (erg is defined and erg.returncode == 0) else (''Fehler: '' ~ ((erg.stderr | default('''')) if erg is defined else '''') | trim).split(''\n'') | last | truncate(60) }} · {{ now().timestamp() | int }}'
+        value: '{{ (erg.stdout | default('''') | trim) if (erg is defined and erg.returncode == 0) else (''Fehler: '' ~ ((erg.stderr | default('''')) if erg is defined else '''') | trim).split(''\n'') |
+          last | truncate(60) }} · {{ now().timestamp() | int }}'
   etikett_verlauf_merken:
     alias: Etikett-Verlauf ergänzen
     icon: mdi:history
-    description: 'Trägt einen gedruckten Text in die dauerhafte Liste todo.etikett_verlauf ein (doppelte werden nach oben geholt, mehr als 100 Einträge: die ältesten fliegen raus) und aktualisiert die Auswahl input_select.etikett_verlauf.'
+    description: 'Trägt einen gedruckten Text in die dauerhafte Liste todo.etikett_verlauf ein (doppelte werden nach oben geholt, mehr als 100 Einträge: die ältesten fliegen raus) und aktualisiert die Auswahl
+      input_select.etikett_verlauf.'
     mode: queued
     fields:
       text:
@@ -301,6 +335,8 @@ script:
       data:
         value: 🔋 Frage Drucker ab …
     - action: shell_command.etikett_status
+      data:
+        drucker: '{% set s = states(''input_select.etikett_drucker'') %}{{ s.split('' · '')[0] if '' · '' in s else '''' }}'
       response_variable: erg
       continue_on_error: true
     - if: '{{ erg is defined and erg.returncode == 0 }}'
@@ -316,7 +352,8 @@ script:
         target:
           entity_id: input_text.etikett_meldung
         data:
-          value: '{% set w = ([''Akku schwach, bitte laden''] if st.akku_schwach else []) + ([''Deckel offen''] if st.deckel_offen else []) + ([''keine Rolle''] if st.keine_rolle or st.rolle_leer else []) %} {{ (''⚠️ '' ~ w | join('', '')) if w else '''' }}'
+          value: '{% set w = ([''Akku schwach, bitte laden''] if st.akku_schwach else []) + ([''Deckel offen''] if st.deckel_offen else []) + ([''keine Rolle''] if st.keine_rolle or st.rolle_leer else [])
+            %} {{ (''⚠️ '' ~ w | join('', '')) if w else '''' }}'
       else:
       - action: input_text.set_value
         target:
@@ -381,60 +418,151 @@ script:
         entity_id: input_text.etikett_meldung
       data:
         value: '🗑️ Aus dem Verlauf gelöscht: {{ eintrag[:150] }}'
-
-automation:
-  - id: etikett_verlauf_uebernehmen
-    alias: 'Etikett: Verlauf ins Textfeld übernehmen'
-    description: Wählt man auf der Startseite einen früheren Etikettentext, kommt er ins Textfeld.
-    triggers:
-    - trigger: state
-      entity_id: input_select.etikett_verlauf
-    conditions:
-    - condition: template
-      value_template: '{{ trigger.to_state.state not in [''–'', ''unknown'', ''unavailable''] }}'
-    actions:
+  etikett_drucker_laden:
+    alias: Etikettendrucker-Auswahl laden
+    icon: mdi:printer-settings
+    description: Füllt input_select.etikett_drucker aus /config/etikett/drucker.json (mit eingelegter Bandfarbe) und stellt input_select.etikett_band auf die Farbe des gewählten Druckers.
+    mode: queued
+    sequence:
+    - action: shell_command.etikett_liste
+      response_variable: erg
     - variables:
-        eintrag: '{{ trigger.to_state.state }}'
-        teile: '{{ eintrag.split(''[QR: '', 1) }}'
-    - action: input_text.set_value
+        liste: '{{ erg.stdout | from_json }}'
+        optionen: '{% set o = namespace(l=[]) %}{% for x in liste %}{% set o.l = o.l + [x.name ~ '' · '' ~ x.band ~ ''es Band''] %}{% endfor %}{{ o.l }}'
+        alt: '{{ states(''input_select.etikett_drucker'').split('' · '')[0] }}'
+        neu: '{{ (optionen | select(''search'', ''^'' ~ alt ~ '' · '') | list | first) | default(optionen[0], true) }}'
+        band: '{{ (liste | selectattr(''name'', ''eq'', neu.split('' · '')[0]) | list | first).band }}'
+    - action: input_select.set_options
       target:
-        entity_id: input_text.etikett_text
+        entity_id: input_select.etikett_drucker
       data:
-        value: '{{ teile[0] | trim }}'
-    - action: input_text.set_value
-      target:
-        entity_id: input_text.etikett_qr
-      data:
-        value: '{{ teile[1][:-1] if teile | count > 1 else '''' }}'
+        options: '{{ optionen }}'
     - action: input_select.select_option
       target:
-        entity_id: input_select.etikett_verlauf
+        entity_id: input_select.etikett_drucker
       data:
-        option: –
+        option: '{{ neu }}'
+    - if: '{{ states(''input_select.etikett_band'') != band }}'
+      then:
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.etikett_band
+        data:
+          option: '{{ band }}'
+  etikett_band_setzen:
+    alias: Bandfarbe des Etikettendruckers merken
+    icon: mdi:palette
+    description: Merkt die in input_select.etikett_band gewählte Farbe für den gewählten Etikettendrucker (Bandwechsel).
     mode: queued
-  - id: etikett_vorschau_aktualisieren
-    alias: 'Etikett: Vorschau aktualisieren'
-    description: Erzeugt die Druckvorschau neu, wenn Text, Zeilen oder Länge auf der Startseite geändert werden.
-    triggers:
-    - trigger: state
-      entity_id:
-      - input_text.etikett_text
-      - input_select.etikett_zeilen
-      - input_select.etikett_lange
-      - input_text.etikett_qr
-    actions:
-    - action: script.etikett_vorschau
-    mode: restart
-  - id: etikett_verlauf_laden
-    alias: 'Etikett: Verlauf nach Neustart laden'
-    description: Füllt die Verlaufsauswahl auf der Startseite aus der dauerhaften Liste Etikett-Verlauf (nach Neustart oder wenn dort etwas gelöscht wird).
-    triggers:
-    - trigger: homeassistant
-      event: start
-    - trigger: state
-      entity_id: todo.etikett_verlauf
-    actions:
-    - delay:
-        seconds: 2
-    - action: script.etikett_verlauf_laden
-    mode: restart
+    sequence:
+    - variables:
+        name: '{% set s = states(''input_select.etikett_drucker'') %}{{ s.split('' · '')[0] if '' · '' in s else '''' }}'
+        band: '{{ states(''input_select.etikett_band'') }}'
+        jetzt: '{{ (states(''input_select.etikett_drucker'').split('' · '') + [''''])[1] }}'
+    - if: '{{ name != '''' and jetzt != band ~ ''es Band'' }}'
+      then:
+      - action: shell_command.etikett_band
+        data:
+          drucker: '{{ name }}'
+          band: '{{ band }}'
+      - action: script.etikett_drucker_laden
+automation:
+- id: etikett_verlauf_uebernehmen
+  alias: 'Etikett: Verlauf ins Textfeld übernehmen'
+  description: Wählt man auf der Startseite einen früheren Etikettentext, kommt er ins Textfeld.
+  triggers:
+  - trigger: state
+    entity_id: input_select.etikett_verlauf
+  conditions:
+  - condition: template
+    value_template: '{{ trigger.to_state.state not in [''–'', ''unknown'', ''unavailable''] }}'
+  actions:
+  - variables:
+      eintrag: '{{ trigger.to_state.state }}'
+      teile: '{{ eintrag.split(''[QR: '', 1) }}'
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.etikett_text
+    data:
+      value: '{{ teile[0] | trim }}'
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.etikett_qr
+    data:
+      value: '{{ teile[1][:-1] if teile | count > 1 else '''' }}'
+  - action: input_select.select_option
+    target:
+      entity_id: input_select.etikett_verlauf
+    data:
+      option: –
+  mode: queued
+- id: etikett_vorschau_aktualisieren
+  alias: 'Etikett: Vorschau aktualisieren'
+  description: Erzeugt die Druckvorschau neu, wenn Text, Zeilen oder Länge auf der Startseite geändert werden.
+  triggers:
+  - trigger: state
+    entity_id:
+    - input_text.etikett_text
+    - input_select.etikett_zeilen
+    - input_select.etikett_lange
+    - input_text.etikett_qr
+  actions:
+  - action: script.etikett_vorschau
+  mode: restart
+- id: etikett_verlauf_laden
+  alias: 'Etikett: Verlauf nach Neustart laden'
+  description: Füllt die Verlaufsauswahl auf der Startseite aus der dauerhaften Liste Etikett-Verlauf (nach Neustart oder wenn dort etwas gelöscht wird).
+  triggers:
+  - trigger: homeassistant
+    event: start
+  - trigger: state
+    entity_id: todo.etikett_verlauf
+  actions:
+  - delay:
+      seconds: 2
+  - action: script.etikett_verlauf_laden
+  mode: restart
+- id: etikett_drucker_beim_start
+  alias: 'Etikettendrucker: Auswahl beim Start laden'
+  description: Füllt die Druckerauswahl aus drucker.json (YAML-Optionen gehen beim Neustart verloren).
+  triggers:
+  - trigger: homeassistant
+    event: start
+  actions:
+  - action: script.etikett_drucker_laden
+  mode: single
+- id: etikett_drucker_gewechselt
+  alias: 'Etikettendrucker: anderer Drucker gewählt'
+  description: Bandfarbe des gewählten Druckers anzeigen und Vorschau neu erzeugen.
+  triggers:
+  - trigger: state
+    entity_id: input_select.etikett_drucker
+  conditions:
+  - condition: template
+    value_template: '{{ trigger.from_state is not none and trigger.from_state.state != trigger.to_state.state }}'
+  actions:
+  - variables:
+      band: '{{ (trigger.to_state.state.split('' · '') + [''weißes Band''])[1].replace(''es Band'', '''') }}'
+  - if:
+    - condition: template
+      value_template: '{{ states(''input_select.etikett_band'') != band }}'
+    then:
+    - action: input_select.select_option
+      target:
+        entity_id: input_select.etikett_band
+      data:
+        option: '{{ band }}'
+  - action: script.etikett_vorschau
+  mode: restart
+- id: etikett_band_gewechselt
+  alias: 'Etikettendrucker: Bandfarbe geändert'
+  description: Neue Bandfarbe für den gewählten Drucker merken (gilt auch für die Handy-Seite).
+  triggers:
+  - trigger: state
+    entity_id: input_select.etikett_band
+  conditions:
+  - condition: template
+    value_template: '{{ trigger.from_state is not none and trigger.from_state.state not in [''unknown'', ''unavailable''] }}'
+  actions:
+  - action: script.etikett_band_setzen
+  mode: queued

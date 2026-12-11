@@ -1,0 +1,6 @@
+[
+  {"name": "E16 weiß",   "modell": "E16", "adresse": "AA:BB:CC:DD:EE:01", "gehaeuse": "weiß",    "band": "weiß"},
+  {"name": "E16 schwarz","modell": "E16", "adresse": "AA:BB:CC:DD:EE:02", "gehaeuse": "schwarz", "band": "gelb"},
+  {"name": "E10 blau",   "modell": "E10", "adresse": "AA:BB:CC:DD:EE:03", "gehaeuse": "blau",    "band": "weiß"},
+  {"name": "T50M Pro",   "modell": "T50", "adresse": "AA:BB:CC:DD:EE:04", "gehaeuse": "",        "band": "weiß"}
+]

@@ -1,4 +1,6 @@
-venv/
-__pycache__/
+band.json
+drucker.json
 *.pyc
+__pycache__/
+venv/
 vorschau.png
