@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f6f5c">
+<title>Etikett drucken</title>
+<style>
+  :root { color-scheme: light dark; --akzent: #1f6f5c; --rand: #8884; }
+  * { box-sizing: border-box; }
+  body { font: 17px/1.4 system-ui, sans-serif; margin: 0; padding: 16px; max-width: 560px; margin-inline: auto; }
+  h1 { font-size: 1.3em; margin: 0 0 12px; }
+  label { display: block; font-weight: 600; margin: 14px 0 4px; }
+  textarea, input, select, button { font: inherit; width: 100%; padding: 10px; border-radius: 10px; border: 1px solid var(--rand); background: transparent; color: inherit; }
+  textarea { min-height: 3.2em; resize: vertical; }
+  .reihe { display: flex; gap: 8px; }
+  .reihe > * { flex: 1; }
+  button { cursor: pointer; }
+  button.haupt { background: var(--akzent); color: #fff; border: none; font-weight: 700; padding: 14px; margin-top: 18px; }
+  button:disabled { opacity: .5; }
+  #vorschau { display: block; width: 100%; image-rendering: pixelated; border: 1px solid var(--rand); border-radius: 6px; margin-top: 12px; background: #fff; }
+  #laenge { font-size: .9em; opacity: .75; }
+  #meldung { margin-top: 12px; min-height: 1.4em; }
+  .fehler { color: #c0392b; }
+  .ok { color: var(--akzent); }
+  details { margin-top: 22px; border-top: 1px solid var(--rand); padding-top: 10px; }
+  .drucker { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+  .drucker input { flex: 2; } .drucker select { flex: 1; } .drucker button { flex: 0 0 auto; width: auto; }
+  small { opacity: .7; }
+</style>
+</head>
+<body>
+<h1>Etikett drucken</h1>
+<div id="kein-serial" class="fehler" hidden>
+  Dieser Browser kann kein Bluetooth-Seriell. Bitte die Seite in <b>Chrome auf Android</b> öffnen
+  (nicht in der Home-Assistant-App).
+</div>
+
+<label for="drucker">Drucker</label>
+<div class="reihe">
+  <select id="drucker"></select>
+</div>
+
+<label for="text">Text <small>(neue Zeile mit Enter oder „//“)</small></label>
+<textarea id="text" rows="2" placeholder="z. B. Keller"></textarea>
+
+<label for="qr">QR-Code <small>(optional, Link oder Text)</small></label>
+<input id="qr" placeholder="">
+
+<div class="reihe">
+  <div><label for="zeilen">Zeilen</label>
+    <select id="zeilen"><option value="0">wie eingegeben</option><option>1</option><option>2</option><option>3</option></select></div>
+  <div><label for="laenge-wahl">Länge</label>
+    <select id="laenge-wahl"><option value="-1">passend zum Text</option><option value="0">wie die Rolle</option>
+      <option>20</option><option>30</option><option>40</option><option>50</option><option>60</option><option>80</option></select></div>
+</div>
+
+<img id="vorschau" alt="Vorschau">
+<div id="laenge"></div>
+
+<button class="haupt" id="drucken">Drucken</button>
+<div id="meldung"></div>
+
+<details id="einstellungen">
+  <summary>Drucker verwalten</summary>
+  <p><small>Drucker einschalten und zuerst in den <b>Android-Bluetooth-Einstellungen koppeln</b>
+  (Name beginnt mit „T0…“, z. B. T0105A…). Die Katasymbol-App koppelt nicht – ohne Kopplung zeigt Chrome
+  „Kein Gerät gefunden“. Chrome braucht unter Android die Berechtigungen <b>Geräte in der Nähe</b> und
+  <b>Standort</b> (Einstellungen → Apps → Chrome → Berechtigungen). Dann hier hinzufügen.</small></p>
+  <div id="liste"></div>
+  <button id="hinzu">Drucker hinzufügen</button>
+  <button id="status" style="margin-top:8px">Status des gewählten Druckers abfragen</button>
+</details>
+
+<script>
+"use strict";
+const SPP = "00001101-0000-1000-8000-00805f9b34fb";
+let MODELLE = ["E16", "E10"];
+const $ = id => document.getElementById(id);
+let ports = [];
+
+// ---------- Drucker (Web Serial über Bluetooth) ----------
+function namen() { return JSON.parse(localStorage.getItem("drucker") || "[]"); }
+function namenSpeichern(n) { localStorage.setItem("drucker", JSON.stringify(n)); }
+
+async function druckerLaden() {
+  ports = "serial" in navigator ? await navigator.serial.getPorts() : [];
+  const n = namen();
+  while (n.length < ports.length) n.push({ name: `Drucker ${n.length + 1}`, modell: "E16" });
+  namenSpeichern(n);
+  const wahl = $("drucker"), vorher = localStorage.getItem("gewaehlt") || "0";
+  wahl.innerHTML = ports.length ? "" : "<option value=''>– erst unten hinzufügen –</option>";
+  ports.forEach((_, i) => wahl.add(new Option(`${n[i].name} (${n[i].modell})`, i)));
+  if (ports.length) wahl.value = Math.min(+vorher, ports.length - 1);
+  const liste = $("liste");
+  liste.innerHTML = "";
+  ports.forEach((p, i) => {
+    const z = document.createElement("div"); z.className = "drucker";
+    const name = Object.assign(document.createElement("input"), { value: n[i].name });
+    const mod = document.createElement("select");
+    MODELLE.forEach(m => mod.add(new Option(m, m))); mod.value = n[i].modell;
+    const weg = Object.assign(document.createElement("button"), { textContent: "Entfernen" });
+    name.onchange = () => { const a = namen(); a[i].name = name.value; namenSpeichern(a); druckerLaden(); };
+    mod.onchange = () => { const a = namen(); a[i].modell = mod.value; namenSpeichern(a); druckerLaden(); };
+    weg.onclick = async () => { await p.forget(); const a = namen(); a.splice(i, 1); namenSpeichern(a); druckerLaden(); };
+    z.append(name, mod, weg); liste.append(z);
+  });
+}
+
+$("hinzu").onclick = async () => {
+  try {
+    // ohne Filter: Chrome zeigt alle gekoppelten Bluetooth-Geräte mit seriellem Dienst
+    await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [SPP] });
+    await druckerLaden();
+    $("drucker").value = ports.length - 1; $("drucker").onchange();
+  } catch (e) { if (e.name !== "NotFoundError") melden(e.message, "fehler"); }
+};
+$("drucker").onchange = () => localStorage.setItem("gewaehlt", $("drucker").value);
+
+// ---------- Vorschau ----------
+let vorschauTimer;
+function parameter() {
+  return { text: $("text").value, qr: $("qr").value.trim(),
+           zeilen: +$("zeilen").value, laenge: +$("laenge-wahl").value };
+}
+function vorschau() {
+  clearTimeout(vorschauTimer);
+  vorschauTimer = setTimeout(async () => {
+    const p = parameter();
+    const r = await fetch("vorschau?" + new URLSearchParams({ ...p, laenge: p.laenge === 0 ? 40 : p.laenge }));
+    if (!r.ok) { $("laenge").textContent = (await r.json()).fehler; return; }
+    $("vorschau").src = URL.createObjectURL(await r.blob());
+    const mm = r.headers.get("X-Laenge-mm");
+    $("laenge").textContent = p.laenge === 0 ? "Länge wie die eingelegte Rolle" : `${mm} mm lang`;
+  }, 300);
+}
+["text", "qr", "zeilen", "laenge-wahl"].forEach(id => $(id).addEventListener("input", vorschau));
+
+// ---------- Auftrag: Server steuert, Handy reicht die Bytes durch ----------
+function melden(t, art = "") { $("meldung").textContent = t; $("meldung").className = art; }
+const b64 = { zu: u8 => btoa(String.fromCharCode(...u8)),
+              von: s => Uint8Array.from(atob(s), c => c.charCodeAt(0)) };
+const warte = ms => new Promise(r => setTimeout(r, ms));
+
+async function auftrag(nachricht) {
+  const i = +$("drucker").value;
+  const port = ports[i];
+  if (!port) { melden("Bitte zuerst einen Drucker hinzufügen.", "fehler"); return; }
+  nachricht.modell = namen()[i].modell;
+  $("drucken").disabled = $("status").disabled = true;
+  melden("Verbinde mit dem Drucker …");
+  let leser, schreiber, ws;
+  try {
+    await port.open({ baudRate: 115200 });
+    schreiber = port.writable.getWriter();
+    leser = port.readable.getReader();
+    melden("Verbinde mit dem Server …");
+    const url = location.href.replace(/^http/, "ws").replace(/[^/]*$/, "") + "ws";
+    ws = new WebSocket(url);
+    await new Promise((ok, fehl) => { ws.onopen = ok; ws.onerror = () => fehl(new Error("Server nicht erreichbar – VPN an?")); });
+
+    // Drucker → Server
+    (async () => {
+      try {
+        while (true) {
+          const { value, done } = await leser.read();
+          if (done) break;
+          if (value?.length && ws.readyState === 1) ws.send(JSON.stringify({ typ: "r", d: b64.zu(value) }));
+        }
+      } catch (_) {}
+    })();
+
+    // Server → Drucker, der Reihe nach
+    const ergebnis = await new Promise((ok, fehl) => {
+      let kette = Promise.resolve();
+      ws.onmessage = ev => {
+        const n = JSON.parse(ev.data);
+        if (n.typ === "w") kette = kette.then(async () => { if (n.p) await warte(n.p); await schreiber.write(b64.von(n.d)); })
+                                       .catch(e => fehl(e));
+        else if (n.typ === "meldung") melden(n.text);
+        else if (n.typ === "fertig") ok(n);
+        else if (n.typ === "fehler") fehl(new Error(n.text));
+      };
+      ws.onclose = () => fehl(new Error("Verbindung zur Server abgebrochen"));
+      ws.send(JSON.stringify(nachricht));
+    });
+    return ergebnis;
+  } finally {
+    try { ws && ws.close(); } catch (_) {}
+    try { leser && (await leser.cancel(), leser.releaseLock()); } catch (_) {}
+    try { schreiber && schreiber.releaseLock(); } catch (_) {}
+    try { await port.close(); } catch (_) {}
+    $("drucken").disabled = $("status").disabled = false;
+  }
+}
+
+function akkuText(st) {
+  return st && st.akku_prozent != null ? ` · Akku ${st.akku_prozent} % (${st.akku_v} V)` : "";
+}
+
+$("drucken").onclick = async () => {
+  const p = parameter();
+  if (!p.text.trim() && !p.qr) { melden("Bitte Text oder QR-Inhalt eingeben.", "fehler"); return; }
+  try {
+    const e = await auftrag({ typ: "druck", ...p, text: p.text.replace(/\/\//g, "\n") });
+    melden(`Gedruckt (${e.laenge_mm} mm)${akkuText(e.status)}`, "ok");
+  } catch (e) { melden(e.message, "fehler"); }
+};
+$("status").onclick = async () => {
+  try {
+    const e = await auftrag({ typ: "status" });
+    const r = e.rolle ? ` · Rolle ${e.rolle.breite_mm}×${e.rolle.laenge_mm} mm` : "";
+    melden(e.status ? `Bereit${r}${akkuText(e.status)}` : "Keine Statusantwort", e.status ? "ok" : "fehler");
+  } catch (e) { melden(e.message, "fehler"); }
+};
+
+if (!("serial" in navigator)) { $("kein-serial").hidden = false; $("drucken").disabled = true; }
+else navigator.serial.addEventListener("connect", druckerLaden);
+druckerLaden(); vorschau();
+</script>
+</body>
+</html>

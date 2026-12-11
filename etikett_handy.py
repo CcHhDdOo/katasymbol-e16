@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Druckseite fürs Handy: das Handy verbindet sich per Bluetooth (Chrome, Web Serial)
+mit dem Drucker und reicht die Bytes nur weiter. Der Druckablauf selbst läuft hier
+auf dem Server (etikett.py), über eine WebSocket-Verbindung durchs Handy.
+
+Erreichbar über Tailscale-HTTPS (Chrome erlaubt Bluetooth nur auf HTTPS-Seiten).
+"""
+import asyncio, base64, io, json, os, queue, sys, threading, time
+from aiohttp import web, WSMsgType
+
+HIER = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HIER)
+import etikett as E
+
+PORT = int(os.environ.get("ETIKETT_HANDY_PORT", "8197"))
+E.DEBUG = os.environ.get("ETIKETT_DEBUG") == "1"     # Protokoll-Mitschnitt ins Journal
+MODELLE = sorted(E.MODELLE)
+
+
+class HandyVerbindung:
+    """Verbindung zum Drucker über das Handy (Gegenstück zu etikett.BtVerbindung)."""
+    NACHLESEN = 0.25          # Antwort kann über das Netz in Stücken ankommen
+
+    def __init__(self, loop, ws):
+        self.loop, self.ws = loop, ws
+        self.ein = queue.Queue()
+        self.offen = True
+
+    def close(self):
+        self.offen = False
+
+    def _schicken(self, nachricht):
+        if not self.offen:
+            raise ConnectionError("Verbindung zum Handy getrennt")
+        asyncio.run_coroutine_threadsafe(self.ws.send_json(nachricht), self.loop).result(10)
+
+    def senden(self, daten, pause=0.0):
+        self._schicken({"typ": "w", "d": base64.b64encode(daten).decode(), "p": int(pause * 1000)})
+
+    def leeren(self):
+        while True:
+            try:
+                self.ein.get_nowait()
+            except queue.Empty:
+                return
+
+    @staticmethod
+    def _vollstaendig(d):
+        return len(d) >= 4 and d[0] == 0x7E and d[1] == 0x5A and len(d) >= (d[2] | d[3] << 8) + 4
+
+    def lesen(self, warte=4.0):
+        try:
+            d = bytearray(self.ein.get(timeout=warte + 1.0))   # +1 s fürs Netz
+        except queue.Empty:
+            return b""
+        ende = time.monotonic() + self.NACHLESEN
+        # Antwortrahmen 7E 5A, Länge (LE) + 4 Bytes: vollständig -> sofort zurück.
+        # Jede gesparte Wartezeit zählt: der E10 bricht ab, wenn die Daten nach
+        # dem Druckstart zu lange ausbleiben.
+        while not self._vollstaendig(d) and (rest := ende - time.monotonic()) > 0:
+            try:
+                d += self.ein.get(timeout=rest)
+            except queue.Empty:
+                break
+        return bytes(d)
+
+
+def _zeilen(text, anzahl):
+    z = [t.strip() for t in (text or "").replace("//", "\n").split("\n") if t.strip()]
+    z = E.zeilen_verteilen(z, anzahl)
+    if len(z) > 3:
+        raise ValueError("Höchstens 3 Zeilen passen aufs Band.")
+    return z
+
+
+def _laenge(z, qr, laenge, rolle=None):
+    if laenge < 0:
+        return E.passende_laenge(z, qr)
+    return laenge or (rolle or {}).get("laenge_mm") or 40
+
+
+async def modelle(_):
+    return web.json_response(MODELLE)
+
+
+async def seite(_):
+    return web.FileResponse(os.path.join(HIER, "handy", "index.html"),
+                            headers={"Cache-Control": "no-cache"})
+
+
+async def datei(req):
+    name = req.match_info["name"]
+    pfad = os.path.join(HIER, "handy", name)
+    if "/" in name or not os.path.isfile(pfad):
+        raise web.HTTPNotFound()
+    return web.FileResponse(pfad, headers={"Cache-Control": "no-cache"})
+
+
+async def vorschau(req):
+    q = req.query
+    try:
+        z = _zeilen(q.get("text", ""), int(q.get("zeilen", 0)))
+        qr = q.get("qr") or None
+        if not z and not qr:
+            z = ["Vorschau"]
+        laenge = _laenge(z, qr, int(q.get("laenge", -1)))
+        img = E.bild_aus_text(z, laenge, False, qr)
+    except Exception as e:
+        return web.json_response({"fehler": str(e)}, status=400)
+    b = io.BytesIO()
+    img.convert("L").point(lambda v: 255 - v).save(b, "PNG")
+    return web.Response(body=b.getvalue(), content_type="image/png",
+                        headers={"X-Laenge-mm": str(laenge), "Cache-Control": "no-store"})
+
+
+def _auftrag(verb, auftrag, melden):
+    """Läuft in einem eigenen Thread (etikett.py arbeitet blockierend)."""
+    p = E.Drucker(verbindung=verb, modell=auftrag.get("modell", "E16"))
+    if auftrag["typ"] == "status":
+        return {"status": p.status(), "rolle": p.material()}
+    z = _zeilen(auftrag.get("text", ""), int(auftrag.get("zeilen", 0)))
+    qr = auftrag.get("qr") or None
+    if not z and not qr:
+        raise ValueError("Kein Text und kein QR-Inhalt.")
+    melden("Rolle abfragen …")
+    rolle = p.material() or {}
+    laenge = _laenge(z, qr, int(auftrag.get("laenge", -1)), rolle)
+    img = E.bild_aus_text(z, E.bild_laenge(laenge, p.modell), False, qr)
+    spalten = E.spalten_aus_bild(img) + [bytes(E.BPL)] * (E.NACHLAUF_MM * E.DPMM)
+    melden(f"Druckt {laenge} mm …")
+    p.drucken(spalten, int(auftrag.get("dichte", 4)))
+    return {"gedruckt": True, "laenge_mm": laenge, "status": p.status()}
+
+
+async def ws_handler(req):
+    ws = web.WebSocketResponse(heartbeat=20)
+    await ws.prepare(req)
+    loop = asyncio.get_running_loop()
+    verb = None
+    arbeit = None
+
+    async def ausfuehren(auftrag):
+        nonlocal verb
+        verb = HandyVerbindung(loop, ws)
+        def melden(t):
+            asyncio.run_coroutine_threadsafe(ws.send_json({"typ": "meldung", "text": t}), loop)
+        try:
+            erg = await asyncio.to_thread(_auftrag, verb, auftrag, melden)
+            await ws.send_json({"typ": "fertig", "auftrag": auftrag["typ"], **erg})
+        except Exception as e:
+            if not ws.closed:
+                await ws.send_json({"typ": "fehler", "text": str(e)})
+        finally:
+            verb.close()
+
+    async for m in ws:
+        if m.type != WSMsgType.TEXT:
+            continue
+        n = json.loads(m.data)
+        if n.get("typ") == "r":
+            if verb:
+                verb.ein.put(base64.b64decode(n["d"]))
+        elif n.get("typ") in ("druck", "status"):
+            if arbeit and not arbeit.done():
+                await ws.send_json({"typ": "fehler", "text": "Es läuft schon ein Auftrag."})
+                continue
+            arbeit = asyncio.create_task(ausfuehren(n))
+    if verb:
+        verb.close()
+    return ws
+
+
+def main():
+    app = web.Application()
+    app.router.add_get("/", seite)
+    app.router.add_get("/vorschau", vorschau)
+    app.router.add_get("/modelle", modelle)
+    app.router.add_get("/ws", ws_handler)
+    app.router.add_get("/{name}", datei)
+    web.run_app(app, host="127.0.0.1", port=PORT, print=None)
+
+
+if __name__ == "__main__":
+    main()

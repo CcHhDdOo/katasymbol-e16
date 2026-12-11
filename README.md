@@ -1,8 +1,9 @@
 # katasymbol-e16
 
-Print labels on a **Katasymbol / SUPVAN E16** Bluetooth label printer from Linux,
+Print labels on **Katasymbol / SUPVAN E16 and E10** Bluetooth label printers from Linux,
 without the phone app. Optional **Home Assistant** integration with a dashboard card
-(text field, live preview, history, QR code, battery level) and voice-assistant script.
+(text field, live preview, history, QR code, battery level) and voice-assistant script,
+plus a **phone print page** for printing on the go (phone ↔ printer via Bluetooth, phone ↔ server via VPN).
 
 *Deutsch: siehe unten.*
 
@@ -16,6 +17,7 @@ without the phone app. Optional **Home Assistant** integration with a dashboard 
 - Status: battery voltage/percentage, cover open, no roll, …
 - Read/set the printer's auto power-off time
 - PNG preview without printing
+- Models: E16 (tested with two units) and E10 (`--modell E10`)
 
 ## Requirements
 
@@ -37,6 +39,7 @@ export ETIKETT_ADRESSE=AA:BB:CC:DD:EE:FF     # or pass --adresse every time
 ./etikett.py "WLAN" --qr "WIFI:T:WPA;S:MyNetwork;P:secret;;"
 ./etikett.py "Test" --vorschau               # only writes vorschau.png
 ./etikett.py --abschaltzeit 1800             # auto power-off after 30 min (factory: 600 s)
+./etikett.py --modell E10 "Keller"            # print on an E10
 ```
 
 | Option | Meaning |
@@ -49,6 +52,7 @@ export ETIKETT_ADRESSE=AA:BB:CC:DD:EE:FF     # or pass --adresse every time
 | `--vorschau [--ausgabe FILE]` | write a PNG preview instead of printing |
 | `--status [--json]` | printer status, battery, roll |
 | `--test` | also print a frame and a diagonal (alignment check) |
+| `--modell E16\|E10` | printer model (default E16) |
 | `--debug` | log the protocol to stderr |
 
 ## Home Assistant
@@ -68,6 +72,26 @@ The script `script.etikett_drucken` is written for an LLM conversation agent ("p
 saying …"): its description tells the agent to read the text back and only print after the
 user confirms.
 
+## Printing from a phone (no Wi‑Fi needed)
+
+`etikett_handy.py` serves a small web page (`handy/index.html`). Chrome on Android
+connects to the printer over Bluetooth (Web Serial, SPP) and only relays bytes over a
+WebSocket; the print flow itself runs on the server in `etikett.py`. So the phone only
+needs a VPN (e.g. Tailscale) to the server, not the same Wi‑Fi.
+
+```bash
+pip install aiohttp
+./etikett_handy.py                         # listens on 127.0.0.1:8197 (ETIKETT_HANDY_PORT)
+tailscale serve --bg --https 8444 http://127.0.0.1:8197   # Web Serial needs HTTPS
+```
+
+On the phone:
+- Pair the printer once in Android's Bluetooth settings (the vendor app also does this;
+  Android's "Connect" button failing is normal).
+- Chrome needs the app permissions **Nearby devices** and **Location**, otherwise the
+  device chooser stays empty. Other browsers (e.g. Vanadium) and app WebViews don't offer Web Serial.
+- Open the page, add the printer, pick the model, type the text, print.
+
 ## Protocol notes
 
 The frame format is the one known from [heeen/supvan-cups](https://github.com/heeen/supvan-cups),
@@ -86,17 +110,26 @@ but the **E16 needs a different print flow** than the T50 series that project ta
 This was worked out by studying how the official app talks to the printer, for
 interoperability. No code from the app is included in this repository.
 
-Other Katasymbol/SUPVAN models may use the same flow, but only the E16 has been tested.
+**E10** (same 12 mm head) uses almost the same flow, with these differences:
+- cut bits in the buffer header = 0 (with 1 the E10 feeds a second, blank label)
+- after start `0x13`, wait until the status reports "printing"
+- the E10 gives up if the data and `0x10` don't follow the start within roughly 3 s;
+  keep round trips short (matters when relaying through a phone)
+- content is kept 1 mm away from both label edges
+
+Other Katasymbol/SUPVAN models may use the same flow, but only the E16 and E10 have been tested.
 
 ---
 
 ## Deutsch
 
-Druckt Etiketten auf dem Katasymbol/SUPVAN E16 unter Linux per Bluetooth, ohne App.
+Druckt Etiketten auf dem Katasymbol/SUPVAN E16 und E10 (`--modell E10`) unter Linux per Bluetooth, ohne App.
 Adresse des Druckers mit `--adresse` oder der Umgebungsvariable `ETIKETT_ADRESSE` angeben,
 dann z. B. `./etikett.py "Keller" "Weihnachtsdeko"`. Alle Optionen: `./etikett.py --help`.
 Für Home Assistant liegt im Ordner `homeassistant/` ein fertiges Paket samt Dashboard-Abschnitt
 (Textfeld, Vorschau, Verlauf, QR-Code, Akkustand).
+`etikett_handy.py` stellt eine Druckseite fürs Handy bereit: Chrome auf Android verbindet sich
+per Bluetooth mit dem Drucker, der Server steuert über VPN – so geht das Drucken auch unterwegs ohne WLAN.
 
 ## License
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Print labels on the Katasymbol / SUPVAN E16 label printer from Linux
+"""Print labels on the Katasymbol / SUPVAN E16 and E10 label printers from Linux
 (Bluetooth Classic, RFCOMM channel 1, no pairing needed).
 
-Etiketten auf dem Katasymbol/SUPVAN E16 drucken.
+Etiketten auf dem Katasymbol/SUPVAN E16 und E10 drucken.
 
 The print protocol was re-implemented independently by studying how the
 official Android app talks to the printer (interoperability). No code from
@@ -12,10 +12,11 @@ the app is included. Frame format/commands as also described in heeen/supvan-cup
   etikett.py --adresse AA:BB:CC:DD:EE:FF --status
   etikett.py "Keller" --vorschau             nur Vorschau-PNG, nicht drucken
   etikett.py "Keller" "Weihnachten"          drucken (jede Angabe = eine Zeile)
+  etikett.py --modell E10 "Keller"           auf einem E10 drucken
 
 Die Adresse kann statt --adresse auch in der Umgebungsvariable ETIKETT_ADRESSE stehen.
 """
-import argparse, ctypes, json, os, socket, struct, sys, time
+import argparse, ctypes, json, os, re, socket, struct, sys, time
 from PIL import Image, ImageDraw, ImageFont
 
 ADRESSE = os.environ.get("ETIKETT_ADRESSE", "")
@@ -34,8 +35,22 @@ SCHRIFT = next((f for f in (os.environ.get("ETIKETT_SCHRIFT", ""),
                             "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf") if f and os.path.exists(f)), None)
 DEBUG = False
 
+# Modelle (printingProcess der App): E16 = T16Print, E10 = T15Print.
+# Unterschiede E10: kein Schnitt-Bit, Datenpaket am Stück statt 4×128 Bytes,
+# nach START warten, bis der Drucker „druckt“ meldet.
+MODELLE = {
+    "E16": {"schnitt": 1, "geteilt": True,  "start_warten": False, "vorlauf_mm": 0, "rand_rechts_mm": 0},
+    # E10: T15Print.transfer teilt, wenn der BT-Name ein „E“ enthält (T0088E…).
+    # Befehl 0x16 liefert nur den internen Namen „T10“, daher fest „geteilt“.
+    # Schnitt 0 (getestet 11.12.2026): mit 1 schiebt der E10 ein zweites Etikett nach.
+    # vorlauf_mm / rand_rechts_mm: Inhalt 1 mm weiter von den Etikett-Rändern weg
+    # (das Bild wird dafür um beides kürzer gerechnet, siehe bild_laenge).
+    "E10": {"schnitt": 0, "geteilt": True, "start_warten": True, "vorlauf_mm": 1, "rand_rechts_mm": 1},
+}
+
 # Befehle
 CHECK_DEVICE, INQUIRY_STA, START_PRINT, STOP_PRINT = 0x12, 0x11, 0x13, 0x14
+RD_DEV_NAME = 0x16
 READ_POWER_OFF, SET_POWER_OFF = 0x41, 0x42
 BUF_FULL, NEXT_ZIPPEDBULK, PAPER_BACK, DENSITY, RETURN_MAT = 0x10, 0x5C, 0xBA, 0xC9, 0x30
 
@@ -76,7 +91,8 @@ def _log(*x):
         print(*x, file=sys.stderr)
 
 
-class Drucker:
+class BtVerbindung:
+    """Direkte RFCOMM-Verbindung von diesem Rechner aus."""
     def __init__(self, adresse=None):
         adresse = adresse or ADRESSE
         if not adresse:
@@ -96,8 +112,12 @@ class Drucker:
     def close(self):
         self.s.close()
 
-    # ---- Transport ----
-    def _leeren(self):
+    def senden(self, daten, pause=0.0):
+        if pause:
+            time.sleep(pause)
+        self.s.sendall(daten)
+
+    def leeren(self):
         self.s.setblocking(False)
         try:
             while self.s.recv(1024):
@@ -105,7 +125,7 @@ class Drucker:
         except (BlockingIOError, socket.timeout, OSError):
             pass
 
-    def _lesen(self, warte=4.0):
+    def lesen(self, warte=4.0):
         self.s.settimeout(warte)
         try:
             d = bytearray(self.s.recv(512))
@@ -118,23 +138,54 @@ class Drucker:
             pass
         return bytes(d)
 
+
+class Drucker:
+    """Druckablauf; die Verbindung (t) ist austauschbar: BtVerbindung oder
+    die Handy-Weiterleitung aus etikett_handy.py."""
+    def __init__(self, adresse=None, verbindung=None, modell="E16"):
+        if modell not in MODELLE:
+            raise ValueError(f"Modell {modell} wird (noch) nicht unterstützt")
+        self.modell, self.m = modell, MODELLE[modell]
+        self.t = verbindung or BtVerbindung(adresse)
+
+    def close(self):
+        self.t.close()
+
+    # ---- Transport ----
+    def _leeren(self):
+        self.t.leeren()
+
+    def _lesen(self, warte=4.0):
+        return self.t.lesen(warte)
+
     def befehl(self, c, a=0, b=None):
         for _ in range(2):
             self._leeren()
-            self.s.sendall(_cmd(c, a, b))
+            self.t.senden(_cmd(c, a, b))
             r = self._lesen()
             if c != INQUIRY_STA:
-                _log(f"TX {c:02x} {a} {b if b is not None else ''} -> RX {r[:24].hex()}")
+                _log(f"TX {c:02x} {a} {b if b is not None else ''} -> RX {r.hex()}")
             if r or c not in (INQUIRY_STA, CHECK_DEVICE, RETURN_MAT):
                 return r
         return r
 
     # ---- Abfragen ----
+    def geraetename(self):
+        """Bluetooth-Name aus dem Drucker lesen (Befehl 0x16), z. B. „T0088E2402021378“."""
+        r = self.befehl(RD_DEV_NAME)
+        if len(r) < 9 or r[7] != RD_DEV_NAME:
+            return None
+        m = re.search(rb"T\d{4}[0-9A-Z]{4,}", r)
+        return m.group().decode() if m else None
+
     def status(self):
         r = self.befehl(INQUIRY_STA)
         if len(r) < 20 or r[7] != INQUIRY_STA:
             return None
         b0, b1, b2, b3 = r[14:18]
+        if r[14:18] != getattr(self, "_letzt", None):
+            self._letzt = r[14:18]
+            _log(f"  STATUS {r[14:18].hex()} (bytes 14-17)  voll: {r.hex()}")
         return {
             "puffer_voll": bool(b0 & 1), "etikett_fehler": bool(b0 & 2),
             "rolle_leer": bool(b0 & 4), "akku_schwach": bool(b0 & 0x40),
@@ -161,11 +212,18 @@ class Drucker:
     # ---- Druck (T16Print.doPrint) ----
     def drucken(self, spalten, dichte=4):
         """spalten: je BPL Bytes, eine pro 1/8 mm Bandlänge."""
-        puffer, zurueck = _puffer(spalten, dichte)
+        if self.m["geteilt"] is None:
+            name = self.geraetename() or ""
+            self.geteilt = "E" in name[1:]
+            _log(f"Gerätename {name!r} -> Datenpakete {'geteilt' if self.geteilt else 'am Stück'}")
+        else:
+            self.geteilt = self.m["geteilt"]
+        spalten = [bytes(BPL)] * (self.m.get("vorlauf_mm", 0) * DPMM) + list(spalten)
+        puffer, zurueck = _puffer(spalten, dichte, self.m["schnitt"])
         bloecke = [_lzma(p) for p in puffer]
         _log(f"{len(spalten)} Spalten -> {len(puffer)} Puffer, komprimiert {[len(b) for b in bloecke]}, zurück {zurueck}")
 
-        self.s.sendall(_cmd(DENSITY, int((((dichte - 1) / 10) + 0.8) * 100)))
+        self.t.senden(_cmd(DENSITY, int((((dichte - 1) / 10) + 0.8) * 100)))
         self._lesen(1.0)
         if not self.befehl(CHECK_DEVICE):
             raise RuntimeError("Drucker antwortet nicht")
@@ -185,6 +243,14 @@ class Drucker:
 
         if not self.befehl(START_PRINT, 0):
             raise RuntimeError("Druckstart fehlgeschlagen")
+        if self.m["start_warten"]:                       # T15Print: bis 2 s auf „druckt“
+            for _ in range(20):
+                time.sleep(0.1)
+                st = self.status()
+                if st and st["druckt"]:
+                    break
+            else:
+                raise RuntimeError("Drucker hat nicht mit dem Druck begonnen")
         self.befehl(PAPER_BACK, zurueck)
 
         offen = list(bloecke)
@@ -221,12 +287,13 @@ class Drucker:
             s = sum(p[4:506]); p[2] = s & 255; p[3] = (s >> 8) & 255
             rahmen = bytes([0x7E, 0x5A, 0xFC, 0x01, 0x10, 0x02]) + bytes(p)
             self._leeren()
-            for j in range(4):
-                if j:
-                    time.sleep(0.05)
-                self.s.sendall(rahmen[j * 128:(j + 1) * 128])
+            if self.geteilt:
+                for j in range(4):
+                    self.t.senden(rahmen[j * 128:(j + 1) * 128], 0.05 if j else 0.0)
+            else:
+                self.t.senden(rahmen)
             r = self._lesen()
-            _log(f"  Paket {i + 1}/{n} -> {r[:20].hex()}")
+            _log(f"  Paket {i + 1}/{n} -> {r.hex()}")
             if not r:
                 raise RuntimeError(f"Datenpaket {i + 1} nicht bestätigt")
         time.sleep(0.05)
@@ -235,7 +302,7 @@ class Drucker:
 
 
 # ---------- Puffer (T16Print.initLZMAData) ----------
-def _puffer(spalten, dichte):
+def _puffer(spalten, dichte, schnitt=1):
     gesamt = len(spalten)
     # führende Leerspalten (max. 48) überspringen, Papier entsprechend zurückziehen
     i = 0
@@ -256,7 +323,7 @@ def _puffer(spalten, dichte):
             n, ende = links, True
         links -= n
         b0 = (2 if erst else 0) | (4 if ende else 0) | (8 if ende else 0)
-        b0 |= (1 & 7) << 4                      # Cut = 1: nach dem Etikett schneiden
+        b0 |= (schnitt & 7) << 4                # Cut (E16: 1 = nach dem Etikett schneiden)
         b1 = (dichte << 2) | (1 << 4)           # Nodu, Mat (toByteArray(4))
         b[2], b[3] = b0 & 0xFF, b1 & 0xFF
         b[4:6] = struct.pack("<H", n)
@@ -377,6 +444,12 @@ def passende_laenge(zeilen, qr=None):
     return max(15 if qr and not zeilen else 20, min(100, -(-(breite + 2 * RAND) // DPMM) + 1))
 
 
+def bild_laenge(laenge_mm, modell):
+    """Bildlänge fürs Etikett: ohne Vorlauf und rechten Rand des Modells."""
+    m = MODELLE[modell]
+    return max(5, laenge_mm - m.get("vorlauf_mm", 0) - m.get("rand_rechts_mm", 0))
+
+
 def bild_aus_text(zeilen, laenge_mm, test=False, qr=None):
     """Querformat-Bild: Breite = Bandlänge, Höhe = Druckkopf (96 Punkte).
     Mit qr: QR-Code links, Text rechts daneben (ohne Text: QR mittig)."""
@@ -429,13 +502,11 @@ def spalten_aus_bild(img):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Etiketten auf dem Katasymbol E16 drucken")
+    ap = argparse.ArgumentParser(description="Etiketten auf dem Katasymbol E16/E10 drucken")
     ap.add_argument("zeilen", nargs="*", help="Text, jede Angabe eine Zeile")
     ap.add_argument("--text", help='Text in einem Stück, Zeilen getrennt durch "|" (für Home Assistant)')
     ap.add_argument("--qr", help="Inhalt für einen QR-Code (Link, Text …), links neben dem Text")
-    ap.add_argument("--adresse", help="Bluetooth-Adresse des Druckers (sonst ETIKETT_ADRESSE)")
     ap.add_argument("--status", action="store_true", help="Drucker und Rolle abfragen")
-    ap.add_argument("--abschaltzeit", type=int, metavar="SEKUNDEN", help="automatische Abschaltung setzen (Werk: 600)")
     ap.add_argument("--json", action="store_true", help="mit --status: nur Status als JSON (für Home Assistant)")
     ap.add_argument("--vorschau", action="store_true", help="nur vorschau.png speichern")
     ap.add_argument("--ausgabe", help="Pfad für die Vorschau (Standard: vorschau.png neben dem Programm)")
@@ -443,6 +514,9 @@ def main():
     ap.add_argument("--laenge", type=int, default=0, help="Etikettlänge mm (0 = aus Rolle, -1 = passend zum Text)")
     ap.add_argument("--zeilen", dest="anzahl", type=int, default=0, choices=range(0, 4), help="Zeilenzahl erzwingen (0 = wie angegeben)")
     ap.add_argument("--dichte", type=int, default=4, choices=range(1, 8), help="1–7")
+    ap.add_argument("--modell", default="E16", choices=sorted(MODELLE), help="Druckermodell")
+    ap.add_argument("--adresse", help="Bluetooth-Adresse des Druckers (sonst ETIKETT_ADRESSE)")
+    ap.add_argument("--abschaltzeit", type=int, metavar="SEKUNDEN", help="automatische Abschaltung setzen (Werk: 600)")
     ap.add_argument("--debug", action="store_true")
     a = ap.parse_args()
     if SCHRIFT is None:
@@ -464,7 +538,7 @@ def main():
         print(f"{laenge} mm")
         return
 
-    p = Drucker(a.adresse)
+    p = Drucker(a.adresse, modell=a.modell)
     try:
         if a.abschaltzeit is not None:
             print("Abschaltzeit:", p.abschaltzeit(a.abschaltzeit), "s")
@@ -480,7 +554,7 @@ def main():
             return
         m = p.material() or {}
         laenge = passende_laenge(a.zeilen, a.qr) if a.laenge < 0 else (a.laenge or m.get("laenge_mm") or 40)
-        img = bild_aus_text(a.zeilen, laenge, a.test, a.qr)
+        img = bild_aus_text(a.zeilen, bild_laenge(laenge, a.modell), a.test, a.qr)
         spalten = spalten_aus_bild(img) + [bytes(BPL)] * (NACHLAUF_MM * DPMM)
         p.drucken(spalten, a.dichte)
         print("gedruckt")
