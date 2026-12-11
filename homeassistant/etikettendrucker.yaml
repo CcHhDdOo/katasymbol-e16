@@ -39,12 +39,9 @@ input_select:
     - weiß
     - gelb
     - blau
-    - rot
     - grün
-    - pink
     - transparent
-    - silber
-    - gold
+    - rot
   etikett_zeilen:
     name: Etikett-Zeilen
     icon: mdi:format-line-spacing

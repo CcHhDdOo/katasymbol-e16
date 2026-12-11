@@ -680,8 +680,7 @@ def bild_aus_text(zeilen, laenge_mm, test=False, qr=None):
 
 # ---------- Druckerliste (drucker.json neben dem Programm) ----------
 BANDFARBEN = {"weiß": (255, 255, 255), "gelb": (250, 214, 40), "blau": (90, 160, 225),
-              "rot": (225, 60, 60), "grün": (110, 200, 110), "pink": (245, 150, 190),
-              "transparent": (225, 225, 225), "silber": (200, 200, 205), "gold": (215, 180, 90)}
+              "grün": (110, 200, 110), "transparent": (215, 222, 228), "rot": (225, 60, 60)}
 
 
 def drucker_liste():
