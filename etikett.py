@@ -723,11 +723,15 @@ def drucker_waehlen(wahl=None):
     if not wahl:
         return liste[0] if liste else None
     w = wahl.strip().lower()
-    for feld in ("name", "band", "bt", "adresse"):
+    for feld in ("name", "band", "bt", "adresse", "modell"):
         for d in liste:
             if str(d.get(feld, "")).lower() == w:
                 return d
-    for d in liste:                                  # „gelbes Band“, „E16 Schwarz“ …
+    woerter = w.split()
+    for d in liste:                                  # „E16 schwarz“ -> „E16 eckig schwarz“
+        if all(x in d["name"].lower().split() for x in woerter):
+            return d
+    for d in liste:                                  # „gelbes Band“ …
         if d.get("band") and d["band"].lower() in w:
             return d
     raise ValueError(f"Kein Drucker „{wahl}“ – vorhanden: " +

@@ -104,7 +104,7 @@ async function druckerLaden() {
       const wer = document.createElement("select"); wer.style.flex = "3";
       if (!BEKANNT.some(d => d.name === n[i].name)) wer.add(new Option("– welcher Drucker? –", ""));
       BEKANNT.forEach(d => wer.add(new Option(
-        `${d.name}${d.gehaeuse ? ` (Gehäuse ${d.gehaeuse})` : ""} – ${bandText(d.band)}`, d.name)));
+        `${d.name} – ${bandText(d.band)}`, d.name)));
       wer.value = BEKANNT.some(d => d.name === n[i].name) ? n[i].name : "";
       wer.onchange = () => {
         const d = BEKANNT.find(x => x.name === wer.value); if (!d) return;
