@@ -32,6 +32,18 @@ input_select:
     icon: mdi:printer
     options:
     - Drucker · weißes Band
+  etikett_schrift:
+    name: Etikett-Schrift
+    icon: mdi:format-font
+    options:
+    - Standard
+    - Schmal
+    - Serifen
+    - Schreibmaschine
+    - Rund
+    - Schreibschrift
+    - Plakat
+    - Comic
   etikett_band:
     name: Bandfarbe im Etikettendrucker
     icon: mdi:palette
@@ -69,11 +81,11 @@ input_select:
     options:
     - –
 shell_command:
-  etikett_drucken: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --laenge {{ laenge | int(0) }} --zeilen {{ zeilen | int(0) }} --qr '{{ qr | default('') }}' --text '{{ text
-    }}'
+  etikett_drucken: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --schrift '{{ schrift | default('') }}' --laenge {{ laenge | int(0) }} --zeilen {{ zeilen | int(0) }} --qr '{{
+    qr | default('') }}' --text '{{ text }}'
   etikett_status: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --status --json
-  etikett_vorschau: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --vorschau --ausgabe /config/www/etikett_vorschau.png --laenge {{ laenge | int(0) }} --zeilen {{ zeilen | int(0)
-    }} --qr '{{ qr | default('') }}' --text '{{ text }}'
+  etikett_vorschau: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --schrift '{{ schrift | default('') }}' --vorschau --ausgabe /config/www/etikett_vorschau.png --laenge {{ laenge
+    | int(0) }} --zeilen {{ zeilen | int(0) }} --qr '{{ qr | default('') }}' --text '{{ text }}'
   etikett_band: python3 /config/etikett/etikett.py --drucker '{{ drucker }}' --band '{{ band }}'
   etikett_liste: python3 /config/etikett/etikett.py --liste
 template:
@@ -126,6 +138,11 @@ script:
         description: Inhalt für einen QR-Code links neben dem Text (Link, Text, WLAN), nur wenn gewünscht.
         selector:
           text: {}
+      schrift:
+        name: Schrift
+        description: 'Nur wenn der Benutzer eine Schrift nennt: Standard, Schmal, Serifen, Schreibmaschine, Rund, Schreibschrift, Plakat oder Comic. Sonst weglassen (dann gilt die Auswahl auf der Startseite).'
+        selector:
+          text: {}
       drucker:
         name: Drucker oder Bandfarbe
         description: 'Nur wenn der Benutzer es nennt: Bandfarbe ("gelb", "blau", "weiß") oder Druckername aus drucker.json. Sonst weglassen.'
@@ -140,6 +157,7 @@ script:
     - action: shell_command.etikett_drucken
       data:
         drucker: '{{ d }}'
+        schrift: '{% if schrift is defined and schrift | trim %}{{ schrift | replace("''", '''') | trim }}{% else %}{{ states(''input_select.etikett_schrift'') | replace(''unknown'', '''') }}{% endif %}'
         text: '{{ t }}'
         qr: '{{ q }}'
         laenge: '{{ laenge | default(0) | int(0) }}'
@@ -247,6 +265,7 @@ script:
       - stop: kein Text
     - action: shell_command.etikett_vorschau
       data:
+        schrift: '{{ states(''input_select.etikett_schrift'') | replace(''unknown'', '''') }}'
         drucker: '{% set s = states(''input_select.etikett_drucker'') %}{{ s.split('' · '')[0] if '' · '' in s else '''' }}'
         text: '{{ t if roh not in [''unknown'', ''unavailable''] else '''' }}'
         qr: '{{ q if q not in [''unknown'', ''unavailable''] else '''' }}'
@@ -502,6 +521,7 @@ automation:
     - input_text.etikett_text
     - input_select.etikett_zeilen
     - input_select.etikett_lange
+    - input_select.etikett_schrift
     - input_text.etikett_qr
   actions:
   - action: script.etikett_vorschau

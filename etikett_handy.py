@@ -73,11 +73,11 @@ def _zeilen(text, anzahl):
     return z
 
 
-def _laenge(z, qr, laenge, rolle=None, modell="E16"):
+def _laenge(z, qr, laenge, rolle=None, modell="E16", schrift=None):
     if modell == "T50":                        # feste Etikettgröße
         return laenge if laenge > 0 else ((rolle or {}).get("laenge_mm") or 80)
     if laenge < 0:
-        return E.passende_laenge(z, qr)
+        return E.passende_laenge(z, qr, schrift)
     return laenge or (rolle or {}).get("laenge_mm") or 40
 
 
@@ -95,6 +95,10 @@ async def band(req):
         return web.json_response({"fehler": "Unbekannter Drucker oder Farbe"}, status=400)
     E.band_setzen(name, farbe)
     return web.json_response({"ok": True})
+
+
+async def schriften(_):
+    return web.json_response(E.schriften())
 
 
 async def farben(_):
@@ -126,8 +130,9 @@ async def vorschau(req):
         if not z and not qr:
             z = ["Vorschau"]
         modell = q.get("modell", "E16") if q.get("modell") in E.MODELLE else "E16"
-        laenge = _laenge(z, qr, int(q.get("laenge", -1)), None, modell)
-        _, img = E.druckbild(modell, z, laenge, False, qr)
+        sp = E.schrift_pfad(q.get("schrift") or None)
+        laenge = _laenge(z, qr, int(q.get("laenge", -1)), None, modell, sp)
+        _, img = E.druckbild(modell, z, laenge, False, qr, schrift=sp)
     except Exception as e:
         return web.json_response({"fehler": str(e)}, status=400)
     b = io.BytesIO()
@@ -147,8 +152,9 @@ def _auftrag(verb, auftrag, melden):
         raise ValueError("Kein Text und kein QR-Inhalt.")
     melden("Rolle abfragen …")
     rolle = p.material() or {}
-    laenge = _laenge(z, qr, int(auftrag.get("laenge", -1)), rolle, p.modell)
-    img, _ = E.druckbild(p.modell, z, laenge, False, qr, rolle)
+    sp = E.schrift_pfad(auftrag.get("schrift") or None)
+    laenge = _laenge(z, qr, int(auftrag.get("laenge", -1)), rolle, p.modell, sp)
+    img, _ = E.druckbild(p.modell, z, laenge, False, qr, rolle, sp)
     spalten = E.druckspalten(p.modell, img)
     melden(f"Druckt {laenge} mm …")
     p.drucken(spalten, int(auftrag.get("dichte", 4)))
@@ -200,6 +206,7 @@ def main():
     app.router.add_get("/modelle", modelle)
     app.router.add_get("/drucker", drucker)
     app.router.add_get("/farben", farben)
+    app.router.add_get("/schriften", schriften)
     app.router.add_post("/band", band)
     app.router.add_get("/ws", ws_handler)
     app.router.add_get("/{name}", datei)

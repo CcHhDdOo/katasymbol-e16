@@ -21,6 +21,8 @@ cards:
     name: Zeilen
   - entity: input_select.etikett_lange
     name: Länge
+  - entity: input_select.etikett_schrift
+    name: Schrift
 - type: markdown
   grid_options:
     columns: full

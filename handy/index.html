@@ -55,6 +55,9 @@
       <option>20</option><option>30</option><option>40</option><option>50</option><option>60</option><option>80</option></select></div>
 </div>
 
+<label for="schrift">Schrift</label>
+<select id="schrift"><option>Standard</option></select>
+
 <img id="vorschau" alt="Vorschau">
 <div id="laenge"></div>
 
@@ -108,12 +111,7 @@ async function druckerLaden() {
       wer.value = BEKANNT.some(d => d.name === n[i].name) ? n[i].name : "";
       wer.onchange = () => {
         const d = BEKANNT.find(x => x.name === wer.value); if (!d) return;
-        const a = namen(); a[i] = { name: d.name, modell: d.modell, band: d.band }; namenSpeichern(a); async function listeLaden() {
-  BEKANNT = await fetch("drucker").then(r => r.ok ? r.json() : []).catch(() => []);
-}
-fetch("farben").then(r => r.json()).then(f => { FARBEN = f; }).catch(() => {})
-  .then(listeLaden).then(() => { druckerLaden(); vorschau(); });
-fetch("modelle").then(r => r.json()).then(m => { MODELLE = m; }).catch(() => {});
+        const a = namen(); a[i] = { name: d.name, modell: d.modell, band: d.band }; namenSpeichern(a); druckerLaden(); vorschau();
       };
       z.append(wer);
       if (bekannt(n[i])) {
@@ -164,7 +162,7 @@ let vorschauTimer;
 function parameter() {
   return { text: $("text").value, qr: $("qr").value.trim(), band: gewaehlterDrucker().band || "weiß",
            modell: gewaehlterDrucker().modell || "E16",
-           zeilen: +$("zeilen").value, laenge: +$("laenge-wahl").value };
+           zeilen: +$("zeilen").value, laenge: +$("laenge-wahl").value, schrift: $("schrift").value };
 }
 function vorschau() {
   clearTimeout(vorschauTimer);
@@ -177,7 +175,8 @@ function vorschau() {
     $("laenge").textContent = p.laenge === 0 ? "Länge wie die eingelegte Rolle" : `${mm} mm lang`;
   }, 300);
 }
-["text", "qr", "zeilen", "laenge-wahl"].forEach(id => $(id).addEventListener("input", vorschau));
+["text", "qr", "zeilen", "laenge-wahl", "schrift"].forEach(id => $(id).addEventListener("input", vorschau));
+$("schrift").addEventListener("change", () => localStorage.setItem("schrift", $("schrift").value));
 
 // ---------- Auftrag: Server steuert, Handy reicht die Bytes durch ----------
 function melden(t, art = "") { $("meldung").textContent = t; $("meldung").className = art; }
@@ -259,7 +258,17 @@ $("status").onclick = async () => {
 
 if (!("serial" in navigator)) { $("kein-serial").hidden = false; $("drucken").disabled = true; }
 else navigator.serial.addEventListener("connect", druckerLaden);
-druckerLaden(); vorschau();
+async function listeLaden() {
+  BEKANNT = await fetch("drucker").then(r => r.ok ? r.json() : []).catch(() => []);
+}
+fetch("schriften").then(r => r.json()).then(l => {
+  const w = $("schrift"); w.innerHTML = ""; l.forEach(n => w.add(new Option(n, n)));
+  const v = localStorage.getItem("schrift"); if (v && l.includes(v)) w.value = v;
+  vorschau();
+}).catch(() => {});
+fetch("farben").then(r => r.json()).then(f => { FARBEN = f; }).catch(() => {})
+  .then(listeLaden).then(() => { druckerLaden(); vorschau(); });
+fetch("modelle").then(r => r.json()).then(m => { MODELLE = m; }).catch(() => {});
 </script>
 </body>
 </html>

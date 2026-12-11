@@ -480,7 +480,7 @@ def t50_spalten(img):
     return [roh[k:k + T50_BPL] for k in range(0, len(roh), T50_BPL)]
 
 
-def bild_t50(zeilen, laenge_mm, breite_mm=50, test=False, qr=None):
+def bild_t50(zeilen, laenge_mm, breite_mm=50, test=False, qr=None, schrift=None):
     """Querformat auf dem 48-mm-Kopf: Text läuft entlang des Bandes; Rückgabe schon gedreht
     (Breite = Kopf, Höhe = Bandlänge)."""
     L = laenge_mm * DPMM
@@ -508,7 +508,7 @@ def bild_t50(zeilen, laenge_mm, breite_mm=50, test=False, qr=None):
         x0 = qx + g + rand
     if zeilen:
         platz_b = L - x0 - rand
-        f, boxen, hoehe = _schrift_fuer(d, zeilen, platz_b, H - 2 * rand)
+        f, boxen, hoehe = _schrift_fuer(d, zeilen, platz_b, H - 2 * rand, schrift)
         y = oben + (H - hoehe) // 2
         for z, b in zip(zeilen, boxen):
             x = x0 + (platz_b - (b[2] - b[0])) // 2 - b[0]
@@ -518,12 +518,12 @@ def bild_t50(zeilen, laenge_mm, breite_mm=50, test=False, qr=None):
     return img.transpose(Image.FLIP_LEFT_RIGHT).rotate(90, expand=True)
 
 
-def druckbild(modell, zeilen, laenge_mm, test=False, qr=None, rolle=None):
+def druckbild(modell, zeilen, laenge_mm, test=False, qr=None, rolle=None, schrift=None):
     """(Bild fürs Druckwerk, Bild für die Vorschau im Querformat)."""
     if modell == "T50":
-        img = bild_t50(zeilen, laenge_mm, (rolle or {}).get("breite_mm") or 50, test, qr)
+        img = bild_t50(zeilen, laenge_mm, (rolle or {}).get("breite_mm") or 50, test, qr, schrift)
         return img, img.rotate(-90, expand=True).transpose(Image.FLIP_LEFT_RIGHT)
-    img = bild_aus_text(zeilen, bild_laenge(laenge_mm, modell), test, qr)
+    img = bild_aus_text(zeilen, bild_laenge(laenge_mm, modell), test, qr, schrift)
     return img, img
 
 
@@ -611,11 +611,65 @@ def qr_matrix(inhalt):
     return m, s
 
 
-def _schrift_fuer(d, zeilen, platz_b, platz_h):
+# ---------- Schriften ----------
+# Name -> Dateiname; gesucht in schriften/ und neben dem Programm, dann in den System-Schriftordnern.
+SCHRIFTEN = {
+    "Standard": "DejaVuSans-Bold.ttf",
+    "Schmal": "NimbusSansNarrow-Bold.otf",
+    "Serifen": "DejaVuSerif-Bold.ttf",
+    "Schreibmaschine": "DejaVuSansMono-Bold.ttf",
+    "Rund": "URWGothic-Demi.otf",
+    "Schreibschrift": "Z003-MediumItalic.otf",
+    "Plakat": "impact.ttf",
+    "Comic": "comicbd.ttf",
+}
+_SCHRIFT_ORDNER = [os.path.join(_HIER, "schriften"), _HIER, "/usr/share/fonts",
+                   os.path.expanduser("~/.fonts"), os.path.expanduser("~/.local/share/fonts")]
+_schrift_cache = {}
+
+
+def schrift_pfad(name=None):
+    """Pfad zur Schrift (Name aus SCHRIFTEN, Groß/klein egal); None = Standard."""
+    if not name or name.lower() == "standard":
+        return SCHRIFT
+    datei = next((v for k, v in SCHRIFTEN.items() if k.lower() == name.lower()), None)
+    if datei is None:
+        raise ValueError(f"Unbekannte Schrift „{name}“ – vorhanden: {', '.join(schriften())}")
+    if datei not in _schrift_cache:
+        _schrift_cache[datei] = None
+        for ordner in _SCHRIFT_ORDNER:
+            if os.path.isfile(os.path.join(ordner, datei)):
+                _schrift_cache[datei] = os.path.join(ordner, datei)
+                break
+            if ordner.startswith(("/usr", os.path.expanduser("~"))) and os.path.isdir(ordner):
+                for wurzel, _, dateien in os.walk(ordner):
+                    if datei in dateien:
+                        _schrift_cache[datei] = os.path.join(wurzel, datei)
+                        break
+                if _schrift_cache[datei]:
+                    break
+    if not _schrift_cache[datei]:
+        raise ValueError(f"Schrift „{name}“ ({datei}) ist auf diesem Rechner nicht installiert")
+    return _schrift_cache[datei]
+
+
+def schriften():
+    """Namen der Schriften, die hier tatsächlich vorhanden sind."""
+    aus = []
+    for n in SCHRIFTEN:
+        try:
+            if schrift_pfad(n):
+                aus.append(n)
+        except ValueError:
+            pass
+    return aus
+
+
+def _schrift_fuer(d, zeilen, platz_b, platz_h, schrift=None):
     """Größte Schrift, mit der die Zeilen in platz_b × platz_h passen (platz_b None = egal)."""
     groesse = platz_h // len(zeilen) + 4
     while True:
-        f = ImageFont.truetype(SCHRIFT, groesse)
+        f = ImageFont.truetype(schrift or SCHRIFT, groesse)
         boxen = [d.textbbox((0, 0), z, font=f) for z in zeilen]
         hoehe = sum(b[3] - b[1] for b in boxen) + 4 * (len(zeilen) - 1)
         if groesse <= 8 or (hoehe <= platz_h and (platz_b is None or max(b[2] - b[0] for b in boxen) <= platz_b)):
@@ -623,7 +677,7 @@ def _schrift_fuer(d, zeilen, platz_b, platz_h):
         groesse -= 1
 
 
-def passende_laenge(zeilen, qr=None):
+def passende_laenge(zeilen, qr=None, schrift=None):
     """Etikettlänge in mm, bei der Text (volle Höhe) und ggf. QR-Code passen, mit 2 mm Rand je Seite."""
     breite = 0
     if qr:
@@ -631,7 +685,7 @@ def passende_laenge(zeilen, qr=None):
         breite += len(m) * s
     if zeilen:
         d = ImageDraw.Draw(Image.new("1", (1, 1)))
-        _, boxen, _ = _schrift_fuer(d, zeilen, None, INHALT_HOEHE - 6)
+        _, boxen, _ = _schrift_fuer(d, zeilen, None, INHALT_HOEHE - 6, schrift)
         breite += max(b[2] - b[0] for b in boxen) + (RAND if qr else 0)
     return max(15 if qr and not zeilen else 20, min(100, -(-(breite + 2 * RAND) // DPMM) + 1))
 
@@ -642,7 +696,7 @@ def bild_laenge(laenge_mm, modell):
     return max(5, laenge_mm - m.get("vorlauf_mm", 0) - m.get("rand_rechts_mm", 0))
 
 
-def bild_aus_text(zeilen, laenge_mm, test=False, qr=None):
+def bild_aus_text(zeilen, laenge_mm, test=False, qr=None, schrift=None):
     """Querformat-Bild: Breite = Bandlänge, Höhe = Druckkopf (96 Punkte).
     Mit qr: QR-Code links, Text rechts daneben (ohne Text: QR mittig)."""
     L = laenge_mm * DPMM
@@ -666,7 +720,7 @@ def bild_aus_text(zeilen, laenge_mm, test=False, qr=None):
         if not zeilen:
             return img
     platz_b = L - x0 - 2 * RAND if qr else L - 4 * DPMM
-    f, boxen, hoehe = _schrift_fuer(d, zeilen, platz_b, INHALT_HOEHE - 6)
+    f, boxen, hoehe = _schrift_fuer(d, zeilen, platz_b, INHALT_HOEHE - 6, schrift)
     y = (KOPF - hoehe) // 2
     for z, b in zip(zeilen, boxen):
         if qr:
@@ -775,6 +829,8 @@ def main():
     ap.add_argument("--dichte", type=int, default=4, choices=range(1, 8), help="1–7")
     ap.add_argument("--drucker", help="Drucker aus drucker.json: Name oder Bandfarbe (z. B. gelb)")
     ap.add_argument("--liste", action="store_true", help="Drucker aus drucker.json als JSON ausgeben")
+    ap.add_argument("--schrift", help="Schrift: " + ", ".join(SCHRIFTEN))
+    ap.add_argument("--schriften", action="store_true", help="vorhandene Schriften als JSON ausgeben")
     ap.add_argument("--band", metavar="FARBE", help="mit --drucker: eingelegte Bandfarbe merken (weiß, gelb, blau …)")
     ap.add_argument("--modell", choices=sorted(MODELLE), help="Druckermodell (sonst aus drucker.json bzw. E16)")
     ap.add_argument("--adresse", help="Bluetooth-Adresse des Druckers (sonst drucker.json / ETIKETT_ADRESSE)")
@@ -788,6 +844,10 @@ def main():
         band_setzen(d["name"], a.band)
         print(f"{d['name']}: {a.band}es Band")
         return
+    if a.schriften:
+        print(json.dumps(schriften(), ensure_ascii=False))
+        return
+    sp = schrift_pfad(a.schrift)
     if a.liste:
         print(json.dumps(drucker_liste(), ensure_ascii=False))
         return
@@ -810,8 +870,8 @@ def main():
         if a.modell == "T50":
             laenge = a.laenge if a.laenge > 0 else 80
         else:
-            laenge = passende_laenge(z, a.qr) if a.laenge < 0 else (a.laenge or 40)
-        _, img = druckbild(a.modell, z, laenge, a.test, a.qr)
+            laenge = passende_laenge(z, a.qr, sp) if a.laenge < 0 else (a.laenge or 40)
+        _, img = druckbild(a.modell, z, laenge, a.test, a.qr, schrift=sp)
         ziel = a.ausgabe or os.path.join(os.path.dirname(os.path.realpath(__file__)), "vorschau.png")
         vorschau_bild(img, band).save(ziel)
         print(f"{laenge} mm")
@@ -835,8 +895,8 @@ def main():
         if a.modell == "T50":                       # Etiketten mit fester Größe
             laenge = a.laenge if a.laenge > 0 else (m.get("laenge_mm") or 80)
         else:
-            laenge = passende_laenge(a.zeilen, a.qr) if a.laenge < 0 else (a.laenge or m.get("laenge_mm") or 40)
-        img, _ = druckbild(a.modell, a.zeilen, laenge, a.test, a.qr, m)
+            laenge = passende_laenge(a.zeilen, a.qr, sp) if a.laenge < 0 else (a.laenge or m.get("laenge_mm") or 40)
+        img, _ = druckbild(a.modell, a.zeilen, laenge, a.test, a.qr, m, sp)
         p.drucken(druckspalten(a.modell, img), a.dichte)
         print("gedruckt")
         try:

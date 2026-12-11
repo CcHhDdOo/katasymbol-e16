@@ -62,6 +62,7 @@ export ETIKETT_ADRESSE=AA:BB:CC:DD:EE:FF     # or pass --adresse every time
 | `--zeilen N` | force 1–3 lines (words are redistributed) |
 | `--laenge MM` | label length in mm; `-1` = fit to text; default = length reported by the roll |
 | `--qr TEXT` | QR code left of the text (up to ~80 characters fit on the 12 mm tape) |
+| `--schrift NAME` | font (see Fonts) |
 | `--dichte 1–7` | print density (default 4) |
 | `--vorschau [--ausgabe FILE]` | write a PNG preview instead of printing |
 | `--status [--json]` | printer status, battery, roll |
@@ -90,6 +91,17 @@ The container needs `network_mode: host` and access to BlueZ (`/run/dbus` mounte
 The script `script.etikett_drucken` is written for an LLM conversation agent ("print a label
 saying …"): its description tells the agent to read the text back and only print after the
 user confirms.
+
+## Fonts
+
+`--schrift NAME` picks one of eight fonts (also selectable on the phone page and in Home Assistant):
+Standard (DejaVu Sans Bold), Schmal (Nimbus Sans Narrow Bold), Serifen (DejaVu Serif Bold),
+Schreibmaschine (DejaVu Sans Mono Bold), Rund (URW Gothic Demi), Schreibschrift (Z003),
+Plakat (Impact), Comic (Comic Sans MS Bold). Font files are looked up in `schriften/` next to the
+script, next to the script, and in the system font folders; `--schriften` lists the ones found.
+DejaVu and the URW fonts are free (`fonts-dejavu-core`, `fonts-urw-base35`); Impact and Comic Sans
+are Microsoft fonts and are not included – copy your own licensed files into `schriften/` if wanted.
+For Home Assistant copy the font files into `/config/etikett/schriften/` (the container has no system fonts).
 
 ## Printing from a phone (no Wi‑Fi needed)
 
