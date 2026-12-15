@@ -483,6 +483,7 @@ def t50_spalten(img):
 def bild_t50(zeilen, laenge_mm, breite_mm=50, test=False, qr=None, schrift=None):
     """Querformat auf dem 48-mm-Kopf: Text läuft entlang des Bandes; Rückgabe schon gedreht
     (Breite = Kopf, Höhe = Bandlänge)."""
+    st = stil(schrift)
     L = laenge_mm * DPMM
     H = min(T50_KOPF, breite_mm * DPMM)
     rand = 3 * DPMM
@@ -508,12 +509,10 @@ def bild_t50(zeilen, laenge_mm, breite_mm=50, test=False, qr=None, schrift=None)
         x0 = qx + g + rand
     if zeilen:
         platz_b = L - x0 - rand
-        f, boxen, hoehe = _schrift_fuer(d, zeilen, platz_b, H - 2 * rand, schrift)
-        y = oben + (H - hoehe) // 2
-        for z, b in zip(zeilen, boxen):
-            x = x0 + (platz_b - (b[2] - b[0])) // 2 - b[0]
-            d.text((x, y - b[1]), z, font=f, fill=1)
-            y += b[3] - b[1] + 4
+        t = _text_bild(zeilen, platz_b, H - 2 * rand, st)
+        x, y = x0 + (platz_b - t.width) // 2, oben + (H - t.height) // 2
+        img.paste(1, (x, y, x + t.width, y + t.height), t)
+    img = _effekte(img, st, (rand // 2, oben + rand // 2, L - rand // 2, oben + H - rand // 2))
     # Der T50 legt die Spalten in umgekehrter Richtung ab als der E16 – sonst spiegelverkehrt.
     return img.transpose(Image.FLIP_LEFT_RIGHT).rotate(90, expand=True)
 
@@ -611,70 +610,161 @@ def qr_matrix(inhalt):
     return m, s
 
 
-# ---------- Schriften ----------
-# Name -> Dateiname; gesucht in schriften/ und neben dem Programm, dann in den System-Schriftordnern.
-SCHRIFTEN = {
-    "Standard": "DejaVuSans-Bold.ttf",
-    "Schmal": "NimbusSansNarrow-Bold.otf",
-    "Serifen": "DejaVuSerif-Bold.ttf",
-    "Schreibmaschine": "DejaVuSansMono-Bold.ttf",
-    "Rund": "URWGothic-Demi.otf",
-    "Schreibschrift": "Z003-MediumItalic.otf",
-    "Plakat": "impact.ttf",
-    "Comic": "comicbd.ttf",
+# ---------- Schriften und Stil ----------
+# Familie -> Schnitte; Schlüssel aus "schmal", "fett", "kursiv" (in dieser Reihenfolge, "_" dazwischen)
+# bzw. "normal". Fehlt ein Schnitt, wird er nachgebildet: fett = Kontur, kursiv = schräggestellt,
+# schmal = waagrecht gestaucht. Gesucht wird in schriften/, neben dem Programm und in den System-Schriftordnern.
+FAMILIEN = {
+    "Standard": {"normal": "NimbusSans-Regular.otf", "fett": "NimbusSans-Bold.otf",
+                 "kursiv": "NimbusSans-Italic.otf", "fett_kursiv": "NimbusSans-BoldItalic.otf",
+                 "schmal": "NimbusSansNarrow-Regular.otf", "schmal_fett": "NimbusSansNarrow-Bold.otf",
+                 "schmal_kursiv": "NimbusSansNarrow-Oblique.otf",
+                 "schmal_fett_kursiv": "NimbusSansNarrow-BoldOblique.otf"},
+    "DIN": {"normal": "D-DIN.otf", "fett": "D-DIN-Bold.otf", "kursiv": "D-DIN-Italic.otf",
+            "schmal": "D-DINCondensed.otf", "schmal_fett": "D-DINCondensed-Bold.otf"},
+    "Serifen": {"normal": "DejaVuSerif.ttf", "fett": "DejaVuSerif-Bold.ttf"},
+    "Schreibmaschine": {"normal": "DejaVuSansMono.ttf", "fett": "DejaVuSansMono-Bold.ttf",
+                        "kursiv": "DejaVuSansMono-Oblique.ttf", "fett_kursiv": "DejaVuSansMono-BoldOblique.ttf"},
+    "Rund": {"normal": "URWGothic-Book.otf", "fett": "URWGothic-Demi.otf",
+             "kursiv": "URWGothic-BookOblique.otf", "fett_kursiv": "URWGothic-DemiOblique.otf"},
+    "Schreibschrift": {"normal": "DancingScript-Regular.otf", "fett": "DancingScript-Bold.otf"},
+    "Kinderschrift": {"normal": "ComicNeue-Regular.otf", "fett": "ComicNeue-Bold.otf",
+                      "kursiv": "ComicNeue-Italic.otf", "fett_kursiv": "ComicNeue-BoldItalic.otf"},
 }
+# Häkchen-Optionen (Name -> Beschreibung)
+STILE = {"Großbuchstaben": "alles in Großbuchstaben", "Fett": "dicke Buchstaben", "Kursiv": "schräg",
+         "Schmal": "schmale Buchstaben, mehr Text pro Länge", "Breit": "breite Buchstaben",
+         "Spiegelverkehrt": "zum Ankleben hinter Glas", "Negativ": "weiße Schrift auf schwarzem Grund",
+         "Rahmen": "Linie rundherum"}
 _SCHRIFT_ORDNER = [os.path.join(_HIER, "schriften"), _HIER, "/usr/share/fonts",
                    os.path.expanduser("~/.fonts"), os.path.expanduser("~/.local/share/fonts")]
-_schrift_cache = {}
+_datei_cache = {}
 
 
-def schrift_pfad(name=None):
-    """Pfad zur Schrift (Name aus SCHRIFTEN, Groß/klein egal); None = Standard."""
-    if not name or name.lower() == "standard":
-        return SCHRIFT
-    datei = next((v for k, v in SCHRIFTEN.items() if k.lower() == name.lower()), None)
-    if datei is None:
-        raise ValueError(f"Unbekannte Schrift „{name}“ – vorhanden: {', '.join(schriften())}")
-    if datei not in _schrift_cache:
-        _schrift_cache[datei] = None
+def _finde(datei):
+    if datei not in _datei_cache:
+        _datei_cache[datei] = None
         for ordner in _SCHRIFT_ORDNER:
             if os.path.isfile(os.path.join(ordner, datei)):
-                _schrift_cache[datei] = os.path.join(ordner, datei)
+                _datei_cache[datei] = os.path.join(ordner, datei)
                 break
             if ordner.startswith(("/usr", os.path.expanduser("~"))) and os.path.isdir(ordner):
                 for wurzel, _, dateien in os.walk(ordner):
                     if datei in dateien:
-                        _schrift_cache[datei] = os.path.join(wurzel, datei)
+                        _datei_cache[datei] = os.path.join(wurzel, datei)
                         break
-                if _schrift_cache[datei]:
+                if _datei_cache[datei]:
                     break
-    if not _schrift_cache[datei]:
-        raise ValueError(f"Schrift „{name}“ ({datei}) ist auf diesem Rechner nicht installiert")
-    return _schrift_cache[datei]
+    return _datei_cache[datei]
 
 
 def schriften():
-    """Namen der Schriften, die hier tatsächlich vorhanden sind."""
-    aus = []
-    for n in SCHRIFTEN:
-        try:
-            if schrift_pfad(n):
-                aus.append(n)
-        except ValueError:
-            pass
-    return aus
+    """Namen der Schriftfamilien, die hier tatsächlich vorhanden sind."""
+    return [n for n, sch in FAMILIEN.items() if _finde(sch["normal"]) or (n == "Standard" and SCHRIFT)]
 
 
-def _schrift_fuer(d, zeilen, platz_b, platz_h, schrift=None):
-    """Größte Schrift, mit der die Zeilen in platz_b × platz_h passen (platz_b None = egal)."""
+class Stil:
+    """Schriftfamilie plus Häkchen (Großbuchstaben, Fett, Kursiv, Schmal, Breit, Spiegelverkehrt, Negativ, Rahmen)."""
+
+    def __init__(self, familie=None, optionen=()):
+        familie = familie or "Standard"
+        if isinstance(optionen, str):
+            optionen = optionen.replace(";", ",").split(",")
+        alt = {"schmal": ("Standard", ["Schmal"]), "plakat": ("Standard", ["Schmal"]), "comic": ("Kinderschrift", [])}
+        if familie.lower() in alt:                       # Namen der früheren Schriftliste
+            familie, extra = alt[familie.lower()]
+            optionen = list(optionen) + extra
+        self.familie = next((k for k in FAMILIEN if k.lower() == familie.lower()), None)
+        if self.familie is None:
+            raise ValueError(f"Unbekannte Schrift „{familie}“ – vorhanden: {', '.join(schriften())}")
+        o = {x.strip().lower() for x in optionen if x and x.strip()}
+        bekannt = {k.lower() for k in STILE}
+        falsch = o - bekannt
+        if falsch:
+            raise ValueError(f"Unbekannte Option „{', '.join(sorted(falsch))}“ – möglich: {', '.join(STILE)}")
+        self.gross, self.fett, self.kursiv = "großbuchstaben" in o, "fett" in o, "kursiv" in o
+        self.schmal, self.breit = "schmal" in o and "breit" not in o, "breit" in o and "schmal" not in o
+        self.spiegel, self.negativ, self.rahmen = "spiegelverkehrt" in o, "negativ" in o, "rahmen" in o
+
+    def schnitt(self):
+        """(Datei, Kontur nachbilden?, schräg nachbilden?, waagrechter Faktor)."""
+        sch = FAMILIEN[self.familie]
+
+        def key(schmal, fett, kursiv):
+            return "_".join(t for t, an in (("schmal", schmal), ("fett", fett), ("kursiv", kursiv)) if an) or "normal"
+        faktor = 1.35 if self.breit else 1.0
+        for schmal in ([True, False] if self.schmal else [False]):
+            for fett, kursiv in ((self.fett, self.kursiv), (self.fett, False), (False, self.kursiv), (False, False)):
+                pfad = sch.get(key(schmal, fett, kursiv)) and _finde(sch[key(schmal, fett, kursiv)])
+                if pfad:
+                    if self.schmal and not schmal:
+                        faktor = 0.75
+                    return pfad, self.fett and not fett, self.kursiv and not kursiv, faktor
+        if self.familie == "Standard" and SCHRIFT:      # Notbehelf: DejaVu Sans Bold
+            return SCHRIFT, False, self.kursiv, 0.75 if self.schmal else faktor
+        raise ValueError(f"Schrift „{self.familie}“ ({sch['normal']}) ist auf diesem Rechner nicht installiert")
+
+
+def stil(schrift=None, optionen=()):
+    """Stil aus Schriftname und Optionen; ein vorhandener Stil wird durchgereicht."""
+    return schrift if isinstance(schrift, Stil) else Stil(schrift, optionen)
+
+
+def _text_bild(zeilen, platz_b, platz_h, st=None):
+    """Größter Textblock (Bild Modus 1, Text = 1), der in platz_b × platz_h passt (platz_b None = egal)."""
+    st = stil(st)
+    if st.gross:
+        zeilen = [z.upper() for z in zeilen]
+    pfad, kontur, schraeg, faktor = st.schnitt()
+    neigung = 0.21 if schraeg else 0.0
+    d = ImageDraw.Draw(Image.new("1", (1, 1)))
     groesse = platz_h // len(zeilen) + 4
     while True:
-        f = ImageFont.truetype(schrift or SCHRIFT, groesse)
-        boxen = [d.textbbox((0, 0), z, font=f) for z in zeilen]
+        f = ImageFont.truetype(pfad, groesse)
+        sw = max(1, round(groesse / 22)) if kontur else 0
+        boxen = [d.textbbox((0, 0), z, font=f, stroke_width=sw) for z in zeilen]
         hoehe = sum(b[3] - b[1] for b in boxen) + 4 * (len(zeilen) - 1)
-        if groesse <= 8 or (hoehe <= platz_h and (platz_b is None or max(b[2] - b[0] for b in boxen) <= platz_b)):
-            return f, boxen, hoehe
+        breite = max(round((b[2] - b[0]) * faktor + neigung * (b[3] - b[1])) for b in boxen)
+        if groesse <= 8 or (hoehe <= platz_h and (platz_b is None or breite <= platz_b)):
+            break
         groesse -= 1
+    teile = []
+    for z, b in zip(zeilen, boxen):
+        w, h = max(1, b[2] - b[0]), max(1, b[3] - b[1])
+        t = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(t).text((-b[0], -b[1]), z, font=f, fill=255, stroke_width=sw, stroke_fill=255)
+        if faktor != 1.0:
+            t = t.resize((max(1, round(w * faktor)), h), Image.LANCZOS)
+        if neigung:
+            zus = round(neigung * h)
+            t = t.transform((t.width + zus, h), Image.AFFINE, (1, neigung, -zus, 0, 1, 0), Image.BICUBIC)
+        teile.append(t.point(lambda v: 255 if v >= 128 else 0).convert("1"))
+    block = Image.new("1", (max(t.width for t in teile), hoehe), 0)
+    y = 0
+    for t in teile:
+        block.paste(1, ((block.width - t.width) // 2, y, (block.width - t.width) // 2 + t.width, y + t.height), t)
+        y += t.height + 4
+    return block
+
+
+def _effekte(img, st, flaeche):
+    """Rahmen, Negativ (nur innerhalb der Druckfläche) und Spiegelung."""
+    if st is None:
+        return img
+    x0, y0, x1, y1 = flaeche
+    if st.rahmen:
+        ImageDraw.Draw(img).rectangle([x0 + 2, y0 + 1, x1 - 3, y1 - 2], outline=1, width=2)
+    if st.negativ:
+        teil = img.crop(flaeche).convert("L").point(lambda v: 0 if v else 255).convert("1")
+        img.paste(teil, (x0, y0))
+    if st.spiegel:
+        img = img.transpose(Image.FLIP_LEFT_RIGHT)
+    return img
+
+
+def schrift_pfad(name=None):
+    """Alt: Pfad der Schrift ohne Optionen."""
+    return Stil(name).schnitt()[0]
 
 
 def passende_laenge(zeilen, qr=None, schrift=None):
@@ -684,9 +774,9 @@ def passende_laenge(zeilen, qr=None, schrift=None):
         m, s = qr_matrix(qr)
         breite += len(m) * s
     if zeilen:
-        d = ImageDraw.Draw(Image.new("1", (1, 1)))
-        _, boxen, _ = _schrift_fuer(d, zeilen, None, INHALT_HOEHE - 6, schrift)
-        breite += max(b[2] - b[0] for b in boxen) + (RAND if qr else 0)
+        st = stil(schrift)
+        breite += _text_bild(zeilen, None, INHALT_HOEHE - (12 if st.rahmen else 6), st).width + (RAND if qr else 0)
+        breite += 2 * DPMM if st.rahmen else 0
     return max(15 if qr and not zeilen else 20, min(100, -(-(breite + 2 * RAND) // DPMM) + 1))
 
 
@@ -699,10 +789,12 @@ def bild_laenge(laenge_mm, modell):
 def bild_aus_text(zeilen, laenge_mm, test=False, qr=None, schrift=None):
     """Querformat-Bild: Breite = Bandlänge, Höhe = Druckkopf (96 Punkte).
     Mit qr: QR-Code links, Text rechts daneben (ohne Text: QR mittig)."""
+    st = stil(schrift)
     L = laenge_mm * DPMM
     img = Image.new("1", (L, KOPF), 0)
     d = ImageDraw.Draw(img)
     oben = (KOPF - INHALT_HOEHE) // 2
+    flaeche = (0, oben, L, oben + INHALT_HOEHE)
     if test:
         d.rectangle([0, oben, L - 1, oben + INHALT_HOEHE - 1], outline=1, width=2)
         d.line([0, oben, L - 1, oben + INHALT_HOEHE - 1], fill=1, width=2)
@@ -718,18 +810,16 @@ def bild_aus_text(zeilen, laenge_mm, test=False, qr=None, schrift=None):
                     d.rectangle([qx + x * s, qy + y * s, qx + x * s + s - 1, qy + y * s + s - 1], fill=1)
         x0 = qx + g
         if not zeilen:
-            return img
+            return _effekte(img, st, flaeche)
     platz_b = L - x0 - 2 * RAND if qr else L - 4 * DPMM
-    f, boxen, hoehe = _schrift_fuer(d, zeilen, platz_b, INHALT_HOEHE - 6, schrift)
-    y = (KOPF - hoehe) // 2
-    for z, b in zip(zeilen, boxen):
-        if qr:
-            x = x0 + RAND + (platz_b - (b[2] - b[0])) // 2 - b[0]
-        else:
-            x = (L - (b[2] - b[0])) // 2 - b[0]
-        d.text((x, y - b[1]), z, font=f, fill=1)
-        y += b[3] - b[1] + 4
-    return img
+    platz_h = INHALT_HOEHE - 6
+    if st.rahmen:
+        platz_b, platz_h = platz_b - 2 * DPMM, platz_h - 6
+    t = _text_bild(zeilen, platz_b, platz_h, st)
+    x = x0 + RAND + (platz_b - t.width) // 2 if qr else (L - t.width) // 2
+    y = (KOPF - t.height) // 2
+    img.paste(1, (x, y, x + t.width, y + t.height), t)
+    return _effekte(img, st, flaeche)
 
 
 # ---------- Druckerliste (drucker.json neben dem Programm) ----------
@@ -829,7 +919,8 @@ def main():
     ap.add_argument("--dichte", type=int, default=4, choices=range(1, 8), help="1–7")
     ap.add_argument("--drucker", help="Drucker aus drucker.json: Name oder Bandfarbe (z. B. gelb)")
     ap.add_argument("--liste", action="store_true", help="Drucker aus drucker.json als JSON ausgeben")
-    ap.add_argument("--schrift", help="Schrift: " + ", ".join(SCHRIFTEN))
+    ap.add_argument("--schrift", help="Schrift: " + ", ".join(FAMILIEN))
+    ap.add_argument("--stil", default="Fett", help="Häkchen, mit Komma getrennt: " + ", ".join(STILE))
     ap.add_argument("--schriften", action="store_true", help="vorhandene Schriften als JSON ausgeben")
     ap.add_argument("--band", metavar="FARBE", help="mit --drucker: eingelegte Bandfarbe merken (weiß, gelb, blau …)")
     ap.add_argument("--modell", choices=sorted(MODELLE), help="Druckermodell (sonst aus drucker.json bzw. E16)")
@@ -847,7 +938,7 @@ def main():
     if a.schriften:
         print(json.dumps(schriften(), ensure_ascii=False))
         return
-    sp = schrift_pfad(a.schrift)
+    sp = stil(a.schrift or None, a.stil)
     if a.liste:
         print(json.dumps(drucker_liste(), ensure_ascii=False))
         return

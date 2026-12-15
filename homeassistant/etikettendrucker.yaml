@@ -37,13 +37,12 @@ input_select:
     icon: mdi:format-font
     options:
     - Standard
-    - Schmal
+    - DIN
     - Serifen
     - Schreibmaschine
     - Rund
     - Schreibschrift
-    - Plakat
-    - Comic
+    - Kinderschrift
   etikett_band:
     name: Bandfarbe im Etikettendrucker
     icon: mdi:palette
@@ -80,12 +79,37 @@ input_select:
     icon: mdi:history
     options:
     - –
+input_boolean:
+  etikett_stil_gross:
+    name: Großbuchstaben
+    icon: mdi:format-letter-case-upper
+  etikett_stil_fett:
+    name: Fett
+    icon: mdi:format-bold
+  etikett_stil_kursiv:
+    name: Kursiv
+    icon: mdi:format-italic
+  etikett_stil_schmal:
+    name: Schmal
+    icon: mdi:arrow-collapse-horizontal
+  etikett_stil_breit:
+    name: Breit
+    icon: mdi:arrow-expand-horizontal
+  etikett_stil_spiegel:
+    name: Spiegelverkehrt
+    icon: mdi:flip-horizontal
+  etikett_stil_negativ:
+    name: Negativ
+    icon: mdi:invert-colors
+  etikett_stil_rahmen:
+    name: Rahmen
+    icon: mdi:border-all-variant
 shell_command:
-  etikett_drucken: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --schrift '{{ schrift | default('') }}' --laenge {{ laenge | int(0) }} --zeilen {{ zeilen | int(0) }} --qr '{{
-    qr | default('') }}' --text '{{ text }}'
+  etikett_drucken: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --schrift '{{ schrift | default('') }}' --stil '{{ stil | default('Fett') }}' --laenge {{ laenge | int(0) }}
+    --zeilen {{ zeilen | int(0) }} --qr '{{ qr | default('') }}' --text '{{ text }}'
   etikett_status: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --status --json
-  etikett_vorschau: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --schrift '{{ schrift | default('') }}' --vorschau --ausgabe /config/www/etikett_vorschau.png --laenge {{ laenge
-    | int(0) }} --zeilen {{ zeilen | int(0) }} --qr '{{ qr | default('') }}' --text '{{ text }}'
+  etikett_vorschau: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --schrift '{{ schrift | default('') }}' --stil '{{ stil | default('Fett') }}' --vorschau --ausgabe /config/www/etikett_vorschau.png
+    --laenge {{ laenge | int(0) }} --zeilen {{ zeilen | int(0) }} --qr '{{ qr | default('') }}' --text '{{ text }}'
   etikett_band: python3 /config/etikett/etikett.py --drucker '{{ drucker }}' --band '{{ band }}'
   etikett_liste: python3 /config/etikett/etikett.py --liste
 template:
@@ -140,7 +164,13 @@ script:
           text: {}
       schrift:
         name: Schrift
-        description: 'Nur wenn der Benutzer eine Schrift nennt: Standard, Schmal, Serifen, Schreibmaschine, Rund, Schreibschrift, Plakat oder Comic. Sonst weglassen (dann gilt die Auswahl auf der Startseite).'
+        description: 'Nur wenn der Benutzer eine Schrift nennt: Standard, DIN, Serifen, Schreibmaschine, Rund, Schreibschrift oder Kinderschrift. Sonst weglassen (dann gilt die Auswahl auf der Startseite).'
+        selector:
+          text: {}
+      stil:
+        name: Stil
+        description: 'Nur wenn der Benutzer Stile nennt, mit Komma getrennt: Großbuchstaben, Fett, Kursiv, Schmal, Breit, Spiegelverkehrt, Negativ, Rahmen (z. B. "Fett,Kursiv"). Sonst weglassen (dann gelten
+          die Häkchen auf der Startseite).'
         selector:
           text: {}
       drucker:
@@ -157,6 +187,9 @@ script:
     - action: shell_command.etikett_drucken
       data:
         drucker: '{{ d }}'
+        stil: '{% if stil is defined and stil | trim %}{{ stil | replace("''", '''') | trim }}{% else %}{% set m = {''gross'': ''Großbuchstaben'', ''fett'': ''Fett'', ''kursiv'': ''Kursiv'', ''schmal'':
+          ''Schmal'', ''breit'': ''Breit'', ''spiegel'': ''Spiegelverkehrt'', ''negativ'': ''Negativ'', ''rahmen'': ''Rahmen''} %}{% set ns = namespace(l=[]) %}{% for k, n in m.items() %}{% if is_state(''input_boolean.etikett_stil_''
+          ~ k, ''on'') %}{% set ns.l = ns.l + [n] %}{% endif %}{% endfor %}{{ ns.l | join('','') }}{% endif %}'
         schrift: '{% if schrift is defined and schrift | trim %}{{ schrift | replace("''", '''') | trim }}{% else %}{{ states(''input_select.etikett_schrift'') | replace(''unknown'', '''') }}{% endif %}'
         text: '{{ t }}'
         qr: '{{ q }}'
@@ -265,6 +298,9 @@ script:
       - stop: kein Text
     - action: shell_command.etikett_vorschau
       data:
+        stil: '{% set m = {''gross'': ''Großbuchstaben'', ''fett'': ''Fett'', ''kursiv'': ''Kursiv'', ''schmal'': ''Schmal'', ''breit'': ''Breit'', ''spiegel'': ''Spiegelverkehrt'', ''negativ'': ''Negativ'',
+          ''rahmen'': ''Rahmen''} %}{% set ns = namespace(l=[]) %}{% for k, n in m.items() %}{% if is_state(''input_boolean.etikett_stil_'' ~ k, ''on'') %}{% set ns.l = ns.l + [n] %}{% endif %}{% endfor
+          %}{{ ns.l | join('','') }}'
         schrift: '{{ states(''input_select.etikett_schrift'') | replace(''unknown'', '''') }}'
         drucker: '{% set s = states(''input_select.etikett_drucker'') %}{{ s.split('' · '')[0] if '' · '' in s else '''' }}'
         text: '{{ t if roh not in [''unknown'', ''unavailable''] else '''' }}'
@@ -522,6 +558,14 @@ automation:
     - input_select.etikett_zeilen
     - input_select.etikett_lange
     - input_select.etikett_schrift
+    - input_boolean.etikett_stil_gross
+    - input_boolean.etikett_stil_fett
+    - input_boolean.etikett_stil_kursiv
+    - input_boolean.etikett_stil_schmal
+    - input_boolean.etikett_stil_breit
+    - input_boolean.etikett_stil_spiegel
+    - input_boolean.etikett_stil_negativ
+    - input_boolean.etikett_stil_rahmen
     - input_text.etikett_qr
   actions:
   - action: script.etikett_vorschau
@@ -583,3 +627,19 @@ automation:
   actions:
   - action: script.etikett_band_setzen
   mode: queued
+- id: etikett_schmal_breit_ausschliessen
+  alias: Etikett – Schmal und Breit schließen sich aus
+  mode: queued
+  triggers:
+  - trigger: state
+    entity_id: input_boolean.etikett_stil_schmal
+    to: 'on'
+    id: schmal
+  - trigger: state
+    entity_id: input_boolean.etikett_stil_breit
+    to: 'on'
+    id: breit
+  actions:
+  - action: input_boolean.turn_off
+    target:
+      entity_id: '{{ ''input_boolean.etikett_stil_breit'' if trigger.id == ''schmal'' else ''input_boolean.etikett_stil_schmal'' }}'

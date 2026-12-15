@@ -101,6 +101,10 @@ async def schriften(_):
     return web.json_response(E.schriften())
 
 
+async def stile(_):
+    return web.json_response(E.STILE)
+
+
 async def farben(_):
     return web.json_response(list(E.BANDFARBEN))
 
@@ -130,7 +134,7 @@ async def vorschau(req):
         if not z and not qr:
             z = ["Vorschau"]
         modell = q.get("modell", "E16") if q.get("modell") in E.MODELLE else "E16"
-        sp = E.schrift_pfad(q.get("schrift") or None)
+        sp = E.stil(q.get("schrift") or None, q.get("stil", ""))
         laenge = _laenge(z, qr, int(q.get("laenge", -1)), None, modell, sp)
         _, img = E.druckbild(modell, z, laenge, False, qr, schrift=sp)
     except Exception as e:
@@ -152,7 +156,7 @@ def _auftrag(verb, auftrag, melden):
         raise ValueError("Kein Text und kein QR-Inhalt.")
     melden("Rolle abfragen …")
     rolle = p.material() or {}
-    sp = E.schrift_pfad(auftrag.get("schrift") or None)
+    sp = E.stil(auftrag.get("schrift") or None, auftrag.get("stil", ""))
     laenge = _laenge(z, qr, int(auftrag.get("laenge", -1)), rolle, p.modell, sp)
     img, _ = E.druckbild(p.modell, z, laenge, False, qr, rolle, sp)
     spalten = E.druckspalten(p.modell, img)
@@ -207,6 +211,7 @@ def main():
     app.router.add_get("/drucker", drucker)
     app.router.add_get("/farben", farben)
     app.router.add_get("/schriften", schriften)
+    app.router.add_get("/stile", stile)
     app.router.add_post("/band", band)
     app.router.add_get("/ws", ws_handler)
     app.router.add_get("/{name}", datei)

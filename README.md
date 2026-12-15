@@ -62,7 +62,8 @@ export ETIKETT_ADRESSE=AA:BB:CC:DD:EE:FF     # or pass --adresse every time
 | `--zeilen N` | force 1–3 lines (words are redistributed) |
 | `--laenge MM` | label length in mm; `-1` = fit to text; default = length reported by the roll |
 | `--qr TEXT` | QR code left of the text (up to ~80 characters fit on the 12 mm tape) |
-| `--schrift NAME` | font (see Fonts) |
+| `--schrift NAME` | font family (see Fonts) |
+| `--stil A,B` | style options, e.g. `Fett,Kursiv` |
 | `--dichte 1–7` | print density (default 4) |
 | `--vorschau [--ausgabe FILE]` | write a PNG preview instead of printing |
 | `--status [--json]` | printer status, battery, roll |
@@ -92,16 +93,20 @@ The script `script.etikett_drucken` is written for an LLM conversation agent ("p
 saying …"): its description tells the agent to read the text back and only print after the
 user confirms.
 
-## Fonts
+## Fonts and style
 
-`--schrift NAME` picks one of eight fonts (also selectable on the phone page and in Home Assistant):
-Standard (DejaVu Sans Bold), Schmal (Nimbus Sans Narrow Bold), Serifen (DejaVu Serif Bold),
-Schreibmaschine (DejaVu Sans Mono Bold), Rund (URW Gothic Demi), Schreibschrift (Z003),
-Plakat (Impact), Comic (Comic Sans MS Bold). Font files are looked up in `schriften/` next to the
-script, next to the script, and in the system font folders; `--schriften` lists the ones found.
-DejaVu and the URW fonts are free (`fonts-dejavu-core`, `fonts-urw-base35`); Impact and Comic Sans
-are Microsoft fonts and are not included – copy your own licensed files into `schriften/` if wanted.
-For Home Assistant copy the font files into `/config/etikett/schriften/` (the container has no system fonts).
+`--schrift NAME` picks a font family: Standard (Nimbus Sans), DIN (D-DIN), Serifen (DejaVu Serif),
+Schreibmaschine (DejaVu Sans Mono), Rund (URW Gothic), Schreibschrift (Dancing Script), Kinderschrift (Comic Neue).
+`--stil` adds comma-separated options (default `Fett`): Großbuchstaben, Fett, Kursiv, Schmal, Breit,
+Spiegelverkehrt (to stick behind glass), Negativ (white on black), Rahmen (border). Real bold/italic/condensed
+cuts are used where the family has them, otherwise they are imitated (outline, slant, horizontal scaling).
+Both are selectable on the phone page (checkboxes) and in Home Assistant (`input_boolean.etikett_stil_*`).
+
+All fonts are free (OFL/GPL). Install them or copy the files into `schriften/` next to the script:
+`fonts-urw-base35`, `fonts-dejavu-core`, `fonts-dancingscript`, `fonts-comic-neue` (Debian/Ubuntu packages) and
+D-DIN from https://github.com/amcchord/datto-d-din (D-DIN, -Bold, -Italic, Condensed, Condensed-Bold `.otf`).
+`--schriften` lists the families found. For Home Assistant copy the files into `/config/etikett/schriften/`
+(the container has no system fonts).
 
 ## Printing from a phone (no Wi‑Fi needed)
 

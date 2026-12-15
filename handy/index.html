@@ -27,6 +27,9 @@
   .drucker { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
   .drucker input { flex: 2; } .drucker select { flex: 1; } .drucker button { flex: 0 0 auto; width: auto; }
   small { opacity: .7; }
+  #stile { display: flex; flex-wrap: wrap; gap: 6px; }
+  #stile label { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; margin: 0; padding: 6px 10px; border: 1px solid var(--rand); border-radius: 18px; }
+  #stile input { width: auto; margin: 0; }
 </style>
 </head>
 <body>
@@ -57,6 +60,7 @@
 
 <label for="schrift">Schrift</label>
 <select id="schrift"><option>Standard</option></select>
+<div id="stile"></div>
 
 <img id="vorschau" alt="Vorschau">
 <div id="laenge"></div>
@@ -162,7 +166,8 @@ let vorschauTimer;
 function parameter() {
   return { text: $("text").value, qr: $("qr").value.trim(), band: gewaehlterDrucker().band || "weiß",
            modell: gewaehlterDrucker().modell || "E16",
-           zeilen: +$("zeilen").value, laenge: +$("laenge-wahl").value, schrift: $("schrift").value };
+           zeilen: +$("zeilen").value, laenge: +$("laenge-wahl").value, schrift: $("schrift").value,
+           stil: [...document.querySelectorAll("#stile input:checked")].map(c => c.value).join(",") };
 }
 function vorschau() {
   clearTimeout(vorschauTimer);
@@ -261,6 +266,21 @@ else navigator.serial.addEventListener("connect", druckerLaden);
 async function listeLaden() {
   BEKANNT = await fetch("drucker").then(r => r.ok ? r.json() : []).catch(() => []);
 }
+fetch("stile").then(r => r.json()).then(st => {
+  const an = JSON.parse(localStorage.getItem("stil") || '["Fett"]');
+  Object.entries(st).forEach(([n, t]) => {
+    const l = document.createElement("label"); l.title = t;
+    const c = Object.assign(document.createElement("input"), { type: "checkbox", value: n, checked: an.includes(n) });
+    c.onchange = () => {
+      if (c.checked && (n === "Schmal" || n === "Breit"))      // schmal und breit schließen sich aus
+        document.querySelectorAll("#stile input").forEach(x => { if (x.value === (n === "Schmal" ? "Breit" : "Schmal")) x.checked = false; });
+      localStorage.setItem("stil", JSON.stringify([...document.querySelectorAll("#stile input:checked")].map(x => x.value)));
+      vorschau();
+    };
+    l.append(c, n); $("stile").append(l);
+  });
+  vorschau();
+}).catch(() => {});
 fetch("schriften").then(r => r.json()).then(l => {
   const w = $("schrift"); w.innerHTML = ""; l.forEach(n => w.add(new Option(n, n)));
   const v = localStorage.getItem("schrift"); if (v && l.includes(v)) w.value = v;

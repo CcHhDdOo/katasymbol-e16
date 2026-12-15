@@ -23,6 +23,74 @@ cards:
     name: Länge
   - entity: input_select.etikett_schrift
     name: Schrift
+- type: grid
+  columns: 4
+  square: false
+  cards:
+  - type: tile
+    entity: input_boolean.etikett_stil_gross
+    vertical: true
+    hide_state: true
+    tap_action:
+      action: toggle
+    icon_tap_action:
+      action: toggle
+  - type: tile
+    entity: input_boolean.etikett_stil_fett
+    vertical: true
+    hide_state: true
+    tap_action:
+      action: toggle
+    icon_tap_action:
+      action: toggle
+  - type: tile
+    entity: input_boolean.etikett_stil_kursiv
+    vertical: true
+    hide_state: true
+    tap_action:
+      action: toggle
+    icon_tap_action:
+      action: toggle
+  - type: tile
+    entity: input_boolean.etikett_stil_schmal
+    vertical: true
+    hide_state: true
+    tap_action:
+      action: toggle
+    icon_tap_action:
+      action: toggle
+  - type: tile
+    entity: input_boolean.etikett_stil_breit
+    vertical: true
+    hide_state: true
+    tap_action:
+      action: toggle
+    icon_tap_action:
+      action: toggle
+  - type: tile
+    entity: input_boolean.etikett_stil_spiegel
+    vertical: true
+    hide_state: true
+    tap_action:
+      action: toggle
+    icon_tap_action:
+      action: toggle
+  - type: tile
+    entity: input_boolean.etikett_stil_negativ
+    vertical: true
+    hide_state: true
+    tap_action:
+      action: toggle
+    icon_tap_action:
+      action: toggle
+  - type: tile
+    entity: input_boolean.etikett_stil_rahmen
+    vertical: true
+    hide_state: true
+    tap_action:
+      action: toggle
+    icon_tap_action:
+      action: toggle
 - type: markdown
   grid_options:
     columns: full
