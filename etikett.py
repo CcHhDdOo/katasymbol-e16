@@ -507,10 +507,23 @@ def bild_t50(zeilen, laenge_mm, breite_mm=50, test=False, qr=None, schrift=None)
                 if v:
                     d.rectangle([qx + x * s, qy + y * s, qx + x * s + s - 1, qy + y * s + s - 1], fill=1)
         x0 = qx + g + rand
+    sb = None
+    if st.symbol:                     # Symbol über dem Text (Gruppe mittig), ohne Text groß in der Mitte
+        sb = symbol_bild(st.symbol, int((H - 2 * rand) * (0.38 if zeilen else 0.8)))
+    if not zeilen and sb:
+        sx, sy = x0 + (L - x0 - rand - sb.width) // 2, oben + (H - sb.height) // 2
+        img.paste(1, (sx, sy, sx + sb.width, sy + sb.height), sb)
     if zeilen:
         platz_b = L - x0 - rand
-        t = _text_bild(zeilen, platz_b, H - 2 * rand, st)
-        x, y = x0 + (platz_b - t.width) // 2, oben + (H - t.height) // 2
+        luecke = rand // 2
+        t = _text_bild(zeilen, platz_b, H - 2 * rand - (sb.height + luecke if sb else 0), st)
+        gesamt = t.height + (sb.height + luecke if sb else 0)
+        y = oben + (H - gesamt) // 2
+        if sb:
+            sx = x0 + (platz_b - sb.width) // 2
+            img.paste(1, (sx, y, sx + sb.width, y + sb.height), sb)
+            y += sb.height + luecke
+        x = x0 + (platz_b - t.width) // 2
         img.paste(1, (x, y, x + t.width, y + t.height), t)
     img = _effekte(img, st, (rand // 2, oben + rand // 2, L - rand // 2, oben + H - rand // 2))
     # Der T50 legt die Spalten in umgekehrter Richtung ab als der E16 – sonst spiegelverkehrt.
@@ -666,7 +679,8 @@ def schriften():
 class Stil:
     """Schriftfamilie plus Häkchen (Großbuchstaben, Fett, Kursiv, Schmal, Breit, Spiegelverkehrt, Negativ, Rahmen)."""
 
-    def __init__(self, familie=None, optionen=()):
+    def __init__(self, familie=None, optionen=(), symbol=None):
+        self.symbol = symbol_name(symbol) if symbol else None
         familie = familie or "Standard"
         if isinstance(optionen, str):
             optionen = optionen.replace(";", ",").split(",")
@@ -705,9 +719,123 @@ class Stil:
         raise ValueError(f"Schrift „{self.familie}“ ({sch['normal']}) ist auf diesem Rechner nicht installiert")
 
 
-def stil(schrift=None, optionen=()):
-    """Stil aus Schriftname und Optionen; ein vorhandener Stil wird durchgereicht."""
-    return schrift if isinstance(schrift, Stil) else Stil(schrift, optionen)
+def stil(schrift=None, optionen=(), symbol=None):
+    """Stil aus Schriftname, Optionen und Symbol; ein vorhandener Stil wird durchgereicht."""
+    return schrift if isinstance(schrift, Stil) else Stil(schrift, optionen, symbol)
+
+
+# ---------- Symbole (Material Design Icons, wie in Home Assistant) ----------
+# Auswahlliste mit deutschen Namen; jeder andere MDI-Name (z. B. "mdi:snowflake") geht auch.
+SYMBOLE = {
+    "Schneeflocke": "snowflake", "Tiefkühl": "fridge-industrial-outline", "Kühlschrank": "fridge-outline",
+    "Besteck": "silverware-fork-knife", "Topf": "pot-steam-outline", "Glas": "glass-mug-variant",
+    "Flasche": "bottle-wine-outline", "Kaffee": "coffee-outline", "Gewürz": "shaker-outline",
+    "Apfel": "food-apple-outline", "Brot": "baguette", "Kuchen": "cake-variant-outline",
+    "Medizin": "pill", "Erste Hilfe": "medical-bag", "Achtung": "alert-outline", "Strom": "flash",
+    "Feuer": "fire", "Gift": "skull-crossbones-outline", "Steckdose": "power-socket-de", "Kabel": "cable-data",
+    "USB": "usb", "Netzwerk": "lan", "WLAN": "wifi", "Akku": "battery-outline", "Glühbirne": "lightbulb-outline",
+    "Werkzeug": "tools", "Schraube": "screw-flat-top", "Farbe": "format-paint", "Garten": "flower-outline",
+    "Pflanze": "sprout-outline", "Kiste": "package-variant-closed", "Umzug": "truck-outline",
+    "Ordner": "folder-outline", "Dokument": "file-document-outline", "Buch": "book-open-variant",
+    "Stift": "pencil-outline", "Schlüssel": "key-variant", "Haus": "home-outline", "Keller": "stairs-down",
+    "Kleidung": "tshirt-crew-outline", "Schuhe": "shoe-sneaker", "Bad": "shower-head", "Kosmetik": "lipstick",
+    "Spielzeug": "teddy-bear", "Baby": "baby-face-outline", "Hund": "dog", "Katze": "cat", "Ball": "soccer",
+    "Geschenk": "gift-outline", "Weihnachten": "pine-tree", "Stern": "star-outline", "Herz": "heart",
+    "Smiley": "emoticon-happy-outline", "Pfeil hoch": "arrow-up-bold", "Pfeil runter": "arrow-down-bold",
+    "Pfeil links": "arrow-left-bold", "Pfeil rechts": "arrow-right-bold", "Zerbrechlich": "glass-fragile",
+    "Recycling": "recycle", "Uhr": "clock-outline", "Kalender": "calendar-month-outline",
+}
+_mdi = None
+
+
+def _mdi_karte():
+    global _mdi
+    if _mdi is None:
+        pfad = _finde("mdi.json")
+        _mdi = json.load(open(pfad, encoding="utf-8")) if pfad else {}
+    return _mdi
+
+
+def symbol_name(name):
+    """Deutscher Name aus SYMBOLE oder MDI-Name (mit/ohne "mdi:") -> MDI-Name; Fehler, wenn unbekannt."""
+    n = name.strip()
+    n = next((v for k, v in SYMBOLE.items() if k.lower() == n.lower()), n)
+    n = n.lower().removeprefix("mdi:").strip().replace(" ", "-")
+    if n not in _mdi_karte():
+        raise ValueError(f"Unbekanntes Symbol „{name}“ – deutscher Name ({', '.join(list(SYMBOLE)[:6])} …) "
+                         "oder Name aus materialdesignicons.com")
+    return n
+
+
+def symbol_bild(name, hoehe):
+    """Symbol als Bild (Modus 1, Symbol = 1), etwa hoehe Punkte hoch."""
+    pfad = _finde("materialdesignicons-webfont.ttf")
+    if not pfad:
+        raise ValueError("Symbolschrift materialdesignicons-webfont.ttf fehlt (in schriften/ legen)")
+    zeichen = chr(_mdi_karte()[name])
+    groesse = int(hoehe * 1.2)
+    for _ in range(3):
+        f = ImageFont.truetype(pfad, groesse)
+        b = ImageDraw.Draw(Image.new("1", (1, 1))).textbbox((0, 0), zeichen, font=f)
+        h = max(1, b[3] - b[1])
+        if abs(h - hoehe) <= 1:
+            break
+        groesse = max(8, round(groesse * hoehe / h))
+    t = Image.new("L", (max(1, b[2] - b[0]), max(1, b[3] - b[1])), 0)
+    ImageDraw.Draw(t).text((-b[0], -b[1]), zeichen, font=f, fill=255)
+    return t.point(lambda v: 255 if v >= 128 else 0).convert("1")
+
+
+# ---------- Datum und fortlaufende Nummer ----------
+def datum_text(vorsatz="", tage=0):
+    import datetime
+    d = datetime.date.today() + datetime.timedelta(days=int(tage or 0))
+    return f"{(vorsatz or '').strip()} {d:%d.%m.%y}".strip()
+
+
+def mit_datum(zeilen, vorsatz="", tage=0):
+    """Datumszeile anhängen (bei schon 3 Zeilen an die letzte Zeile)."""
+    dz = datum_text(vorsatz, tage)
+    if not zeilen:
+        return [dz]
+    if len(zeilen) >= 3:
+        return zeilen[:-1] + [f"{zeilen[-1]} · {dz}"]
+    return zeilen + [dz]
+
+
+def nummern(spanne):
+    """"1-8" / "01-20" / "5" -> Liste der Nummern als Text (führende Nullen bleiben); höchstens 50."""
+    spanne = (spanne or "").replace("–", "-").replace(" ", "")
+    if not spanne:
+        return []
+    a, _, b = spanne.partition("-")
+    if not a.isdigit() or (b and not b.isdigit()):
+        raise ValueError(f"Nummer „{spanne}“ – Form 1-8 oder 01-20")
+    von, bis = int(a), int(b or a)
+    if bis < von or bis - von >= 50:
+        raise ValueError("Nummern: höchstens 50 Etiketten, Ende ≥ Anfang")
+    breite = len(a) if a.startswith("0") else 0
+    return [str(n).zfill(breite) for n in range(von, bis + 1)]
+
+
+def etiketten(zeilen, nummer="", datum=None, tage=0):
+    """Liste der Etiketten (je eine Zeilenliste): Nummer statt "#" (sonst hinten an der letzten Zeile),
+    Datum mit Vorsatz, wenn datum nicht None ist."""
+    nrn = nummern(nummer)
+    aus = []
+    for n in (nrn or [None]):
+        z = list(zeilen)
+        if n is not None:
+            if any("#" in x for x in z):
+                z = [x.replace("#", n) for x in z]
+            elif z:
+                z[-1] = f"{z[-1]} {n}"
+            else:
+                z = [n]
+        if datum is not None:
+            z = mit_datum(z, datum, tage)
+        aus.append(z)
+    return aus
 
 
 def _text_bild(zeilen, platz_b, platz_h, st=None):
@@ -767,28 +895,46 @@ def schrift_pfad(name=None):
     return Stil(name).schnitt()[0]
 
 
-def passende_laenge(zeilen, qr=None, schrift=None):
-    """Etikettlänge in mm, bei der Text (volle Höhe) und ggf. QR-Code passen, mit 2 mm Rand je Seite."""
-    breite = 0
-    if qr:
-        m, s = qr_matrix(qr)
-        breite += len(m) * s
-    if zeilen:
-        st = stil(schrift)
-        breite += _text_bild(zeilen, None, INHALT_HOEHE - (12 if st.rahmen else 6), st).width + (RAND if qr else 0)
-        breite += 2 * DPMM if st.rahmen else 0
-    return max(15 if qr and not zeilen else 20, min(100, -(-(breite + 2 * RAND) // DPMM) + 1))
-
-
 def bild_laenge(laenge_mm, modell):
     """Bildlänge fürs Etikett: ohne Vorlauf und rechten Rand des Modells."""
     m = MODELLE[modell]
     return max(5, laenge_mm - m.get("vorlauf_mm", 0) - m.get("rand_rechts_mm", 0))
 
 
+def _qr_bild(qr):
+    m, s = qr_matrix(qr)
+    img = Image.new("1", (len(m) * s, len(m) * s), 0)
+    d = ImageDraw.Draw(img)
+    for y, zeile in enumerate(m):
+        for x, v in enumerate(zeile):
+            if v:
+                d.rectangle([x * s, y * s, x * s + s - 1, y * s + s - 1], fill=1)
+    return img
+
+
+def _links(qr, st, hoehe):
+    """Bilder links vom Text: QR-Code, Symbol."""
+    teile = [_qr_bild(qr)] if qr else []
+    if st.symbol:
+        teile.append(symbol_bild(st.symbol, hoehe))
+    return teile
+
+
+def passende_laenge(zeilen, qr=None, schrift=None):
+    """Etikettlänge in mm, bei der Text (volle Höhe), QR-Code und Symbol passen, mit 2 mm Rand je Seite."""
+    st = stil(schrift)
+    platz_h = INHALT_HOEHE - (12 if st.rahmen else 6)
+    teile = _links(qr, st, platz_h)
+    breite = sum(t.width for t in teile) + RAND * max(0, len(teile) - (0 if zeilen else 1))
+    if zeilen:
+        breite += _text_bild(zeilen, None, platz_h, st).width
+    breite += 2 * DPMM if st.rahmen else 0
+    return max(15 if teile and not zeilen else 20, min(100, -(-(breite + 2 * RAND) // DPMM) + 1))
+
+
 def bild_aus_text(zeilen, laenge_mm, test=False, qr=None, schrift=None):
     """Querformat-Bild: Breite = Bandlänge, Höhe = Druckkopf (96 Punkte).
-    Mit qr: QR-Code links, Text rechts daneben (ohne Text: QR mittig)."""
+    Links QR-Code und/oder Symbol, rechts daneben der Text (ohne Text: alles mittig)."""
     st = stil(schrift)
     L = laenge_mm * DPMM
     img = Image.new("1", (L, KOPF), 0)
@@ -798,27 +944,23 @@ def bild_aus_text(zeilen, laenge_mm, test=False, qr=None, schrift=None):
     if test:
         d.rectangle([0, oben, L - 1, oben + INHALT_HOEHE - 1], outline=1, width=2)
         d.line([0, oben, L - 1, oben + INHALT_HOEHE - 1], fill=1, width=2)
-    x0 = 0
-    if qr:
-        m, s = qr_matrix(qr)
-        g = len(m) * s
-        qx = RAND if zeilen else (L - g) // 2
-        qy = (KOPF - g) // 2
-        for y, zeile in enumerate(m):
-            for x, v in enumerate(zeile):
-                if v:
-                    d.rectangle([qx + x * s, qy + y * s, qx + x * s + s - 1, qy + y * s + s - 1], fill=1)
-        x0 = qx + g
-        if not zeilen:
-            return _effekte(img, st, flaeche)
-    platz_b = L - x0 - 2 * RAND if qr else L - 4 * DPMM
-    platz_h = INHALT_HOEHE - 6
-    if st.rahmen:
-        platz_b, platz_h = platz_b - 2 * DPMM, platz_h - 6
-    t = _text_bild(zeilen, platz_b, platz_h, st)
-    x = x0 + RAND + (platz_b - t.width) // 2 if qr else (L - t.width) // 2
-    y = (KOPF - t.height) // 2
-    img.paste(1, (x, y, x + t.width, y + t.height), t)
+    platz_h = INHALT_HOEHE - (12 if st.rahmen else 6)
+    rand = RAND + (DPMM if st.rahmen else 0)
+    teile = _links(qr, st, platz_h)
+    if not zeilen:
+        x = (L - sum(t.width for t in teile) - RAND * (len(teile) - 1)) // 2
+    else:
+        x = rand
+    for t in teile:
+        y = (KOPF - t.height) // 2
+        img.paste(1, (x, y, x + t.width, y + t.height), t)
+        x += t.width + RAND
+    if zeilen:
+        platz_b = L - x - rand
+        t = _text_bild(zeilen, platz_b, platz_h, st)
+        tx = x + (platz_b - t.width) // 2
+        ty = (KOPF - t.height) // 2
+        img.paste(1, (tx, ty, tx + t.width, ty + t.height), t)
     return _effekte(img, st, flaeche)
 
 
@@ -922,6 +1064,10 @@ def main():
     ap.add_argument("--schrift", help="Schrift: " + ", ".join(FAMILIEN))
     ap.add_argument("--stil", default="Fett", help="Häkchen, mit Komma getrennt: " + ", ".join(STILE))
     ap.add_argument("--schriften", action="store_true", help="vorhandene Schriften als JSON ausgeben")
+    ap.add_argument("--symbol", default="", help="Symbol vor dem Text: deutscher Name (z. B. Schneeflocke) oder MDI-Name")
+    ap.add_argument("--datum", metavar="VORSATZ", help='Datum dazudrucken, mit Vorsatz (z. B. "Eingefroren"; "" = nur Datum)')
+    ap.add_argument("--tage", type=int, default=0, help="Tage zum heutigen Datum dazuzählen (z. B. 90 für Haltbar bis)")
+    ap.add_argument("--nummer", default="", help='fortlaufende Nummer, z. B. 1-8 oder 01-20; "#" im Text = Stelle der Nummer')
     ap.add_argument("--band", metavar="FARBE", help="mit --drucker: eingelegte Bandfarbe merken (weiß, gelb, blau …)")
     ap.add_argument("--modell", choices=sorted(MODELLE), help="Druckermodell (sonst aus drucker.json bzw. E16)")
     ap.add_argument("--adresse", help="Bluetooth-Adresse des Druckers (sonst drucker.json / ETIKETT_ADRESSE)")
@@ -938,7 +1084,7 @@ def main():
     if a.schriften:
         print(json.dumps(schriften(), ensure_ascii=False))
         return
-    sp = stil(a.schrift or None, a.stil)
+    sp = stil(a.schrift or None, a.stil, a.symbol or None)
     if a.liste:
         print(json.dumps(drucker_liste(), ensure_ascii=False))
         return
@@ -955,13 +1101,16 @@ def main():
     a.zeilen = zeilen_verteilen(a.zeilen, a.anzahl)
     if len(a.zeilen) > 3:
         sys.exit("Höchstens 3 Zeilen passen auf das Band.")
+    datum = None if a.datum is None or a.datum == "-" else a.datum
+    alle = etiketten(a.zeilen, a.nummer, datum, a.tage) if (a.nummer or datum is not None) else [a.zeilen]
+    längste = max(alle, key=lambda z: passende_laenge(z, a.qr, sp) if z else 0)
 
     if a.vorschau:
-        z = a.zeilen or ([] if a.qr else ["TEST"])
+        z = alle[0] or ([] if (a.qr or sp.symbol) else ["TEST"])
         if a.modell == "T50":
             laenge = a.laenge if a.laenge > 0 else 80
         else:
-            laenge = passende_laenge(z, a.qr, sp) if a.laenge < 0 else (a.laenge or 40)
+            laenge = passende_laenge(längste or z, a.qr, sp) if a.laenge < 0 else (a.laenge or 40)
         _, img = druckbild(a.modell, z, laenge, a.test, a.qr, schrift=sp)
         ziel = a.ausgabe or os.path.join(os.path.dirname(os.path.realpath(__file__)), "vorschau.png")
         vorschau_bild(img, band).save(ziel)
@@ -973,7 +1122,7 @@ def main():
         if a.abschaltzeit is not None:
             print("Abschaltzeit:", p.abschaltzeit(a.abschaltzeit), "s")
             return
-        if a.status or not (a.zeilen or a.qr):
+        if a.status or not (alle[0] or a.qr or sp.symbol):
             st = p.status()
             if a.json:
                 print(json.dumps(st or {}))
@@ -986,9 +1135,12 @@ def main():
         if a.modell == "T50":                       # Etiketten mit fester Größe
             laenge = a.laenge if a.laenge > 0 else (m.get("laenge_mm") or 80)
         else:
-            laenge = passende_laenge(a.zeilen, a.qr, sp) if a.laenge < 0 else (a.laenge or m.get("laenge_mm") or 40)
-        img, _ = druckbild(a.modell, a.zeilen, laenge, a.test, a.qr, m, sp)
-        p.drucken(druckspalten(a.modell, img), a.dichte)
+            laenge = passende_laenge(längste, a.qr, sp) if a.laenge < 0 else (a.laenge or m.get("laenge_mm") or 40)
+        for i, z in enumerate(alle):
+            img, _ = druckbild(a.modell, z, laenge, a.test, a.qr, m, sp)
+            p.drucken(druckspalten(a.modell, img), a.dichte)
+            if len(alle) > 1:
+                print(f"{i + 1}/{len(alle)} gedruckt", flush=True)
         print("gedruckt")
         try:
             print("STATUS " + json.dumps(p.status() or {}))

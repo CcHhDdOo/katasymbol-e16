@@ -61,6 +61,20 @@
 <label for="schrift">Schrift</label>
 <select id="schrift"><option>Standard</option></select>
 <div id="stile"></div>
+<div class="reihe">
+  <div><label for="symbol">Symbol <small>(optional)</small></label>
+    <input id="symbol" list="symbolliste" placeholder="z. B. Schneeflocke" autocomplete="off"><datalist id="symbolliste"></datalist></div>
+  <div><label for="nummer">Nummer <small>(z. B. 1-8)</small></label>
+    <input id="nummer" placeholder="# im Text = Stelle" inputmode="numeric" autocomplete="off"></div>
+</div>
+<label><input type="checkbox" id="mit-datum" style="width:auto"> Datum</label>
+<div class="reihe" id="datum-felder" hidden>
+  <select id="datum"><option value="">nur Datum</option><option>Eingefroren</option><option>Abgefüllt</option>
+    <option>Geöffnet</option><option>Gekauft</option><option>Haltbar bis</option></select>
+  <select id="tage"><option value="0">heute</option><option value="7">+1 Woche</option><option value="30">+1 Monat</option>
+    <option value="90">+3 Monate</option><option value="180">+6 Monate</option><option value="365">+1 Jahr</option>
+    <option value="730">+2 Jahre</option></select>
+</div>
 
 <img id="vorschau" alt="Vorschau">
 <div id="laenge"></div>
@@ -167,7 +181,9 @@ function parameter() {
   return { text: $("text").value, qr: $("qr").value.trim(), band: gewaehlterDrucker().band || "weiß",
            modell: gewaehlterDrucker().modell || "E16",
            zeilen: +$("zeilen").value, laenge: +$("laenge-wahl").value, schrift: $("schrift").value,
-           stil: [...document.querySelectorAll("#stile input:checked")].map(c => c.value).join(",") };
+           stil: [...document.querySelectorAll("#stile input:checked")].map(c => c.value).join(","),
+           symbol: $("symbol").value.trim(), nummer: $("nummer").value.trim(),
+           mit_datum: $("mit-datum").checked ? 1 : 0, datum: $("datum").value, tage: +$("tage").value };
 }
 function vorschau() {
   clearTimeout(vorschauTimer);
@@ -177,10 +193,14 @@ function vorschau() {
     if (!r.ok) { $("laenge").textContent = (await r.json()).fehler; return; }
     $("vorschau").src = URL.createObjectURL(await r.blob());
     const mm = r.headers.get("X-Laenge-mm");
-    $("laenge").textContent = p.laenge === 0 ? "Länge wie die eingelegte Rolle" : `${mm} mm lang`;
+    const n = +r.headers.get("X-Anzahl") || 1;
+    $("laenge").textContent = (p.laenge === 0 ? "Länge wie die eingelegte Rolle" : `${mm} mm lang`)
+      + (n > 1 ? ` · ${n} Etiketten (Vorschau zeigt das erste)` : "");
   }, 300);
 }
-["text", "qr", "zeilen", "laenge-wahl", "schrift"].forEach(id => $(id).addEventListener("input", vorschau));
+["text", "qr", "zeilen", "laenge-wahl", "schrift", "symbol", "nummer", "datum", "tage"].forEach(id => $(id).addEventListener("input", vorschau));
+$("mit-datum").onchange = () => { $("datum-felder").hidden = !$("mit-datum").checked; vorschau(); };
+fetch("symbole").then(r => r.json()).then(l => l.forEach(n => $("symbolliste").append(new Option(n)))).catch(() => {});
 $("schrift").addEventListener("change", () => localStorage.setItem("schrift", $("schrift").value));
 
 // ---------- Auftrag: Server steuert, Handy reicht die Bytes durch ----------
@@ -250,7 +270,7 @@ $("drucken").onclick = async () => {
   if (!p.text.trim() && !p.qr) { melden("Bitte Text oder QR-Inhalt eingeben.", "fehler"); return; }
   try {
     const e = await auftrag({ typ: "druck", ...p, text: p.text.replace(/\/\//g, "\n") });
-    melden(`Gedruckt (${e.laenge_mm} mm)${akkuText(e.status)}`, "ok");
+    melden(`Gedruckt (${e.anzahl > 1 ? e.anzahl + " × " : ""}${e.laenge_mm} mm)${akkuText(e.status)}`, "ok");
   } catch (e) { melden(e.message, "fehler"); }
 };
 $("status").onclick = async () => {

@@ -64,6 +64,9 @@ export ETIKETT_ADRESSE=AA:BB:CC:DD:EE:FF     # or pass --adresse every time
 | `--qr TEXT` | QR code left of the text (up to ~80 characters fit on the 12 mm tape) |
 | `--schrift NAME` | font family (see Fonts) |
 | `--stil A,B` | style options, e.g. `Fett,Kursiv` |
+| `--symbol NAME` | icon left of the text |
+| `--datum VORSATZ` / `--tage N` | add a date line |
+| `--nummer 1-8` | numbered series |
 | `--dichte 1–7` | print density (default 4) |
 | `--vorschau [--ausgabe FILE]` | write a PNG preview instead of printing |
 | `--status [--json]` | printer status, battery, roll |
@@ -107,6 +110,18 @@ All fonts are free (OFL/GPL). Install them or copy the files into `schriften/` n
 D-DIN from https://github.com/amcchord/datto-d-din (D-DIN, -Bold, -Italic, Condensed, Condensed-Bold `.otf`).
 `--schriften` lists the families found. For Home Assistant copy the files into `/config/etikett/schriften/`
 (the container has no system fonts).
+
+## Symbol, date, numbering
+
+* `--symbol NAME` puts an icon left of the text (above it on the T50): a German name from the built-in list
+  (Schneeflocke, Achtung, Strom, Kiste, Kabel, Besteck, Medizin, Geschenk …) or any Material Design Icons name
+  (`mdi:snowflake`). Needs `materialdesignicons-webfont.ttf` and `mdi.json` in `schriften/`:
+  get the font from https://github.com/Templarian/MaterialDesign-Webfont (`fonts/`) and build the name list with
+  `python3 -c "import re,json;c=open('materialdesignicons.css').read();json.dump({n:int(x,16) for n,x in re.findall(r'\\.mdi-([a-z0-9-]+)::before\\s*\\{\\s*content:\\s*\"\\\\([0-9A-F]+)\"',c)},open('mdi.json','w'))"`.
+* `--datum VORSATZ` adds today's date as a line, e.g. `--datum Eingefroren` → "Eingefroren 15.12.26";
+  `--datum ""` = date only; `--tage 90` adds days (e.g. `--datum "Haltbar bis" --tage 90`).
+* `--nummer 1-8` prints a numbered series (max. 50); `#` in the text marks where the number goes
+  (`--text "Kiste #" --nummer 01-20`), otherwise it is appended. All labels get the same length.
 
 ## Printing from a phone (no Wi‑Fi needed)
 

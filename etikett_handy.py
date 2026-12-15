@@ -105,6 +105,18 @@ async def stile(_):
     return web.json_response(E.STILE)
 
 
+async def symbole(_):
+    return web.json_response(list(E.SYMBOLE))
+
+
+def _extras(q, z):
+    """Zeilen aller Etiketten (Nummer, Datum) aus den Anfrage-Parametern."""
+    datum = q.get("datum") if str(q.get("mit_datum", "")).lower() in ("1", "true", "on") else None
+    if datum is None and not q.get("nummer"):
+        return [z]
+    return E.etiketten(z, q.get("nummer", ""), datum or "", int(q.get("tage") or 0))
+
+
 async def farben(_):
     return web.json_response(list(E.BANDFARBEN))
 
@@ -134,15 +146,17 @@ async def vorschau(req):
         if not z and not qr:
             z = ["Vorschau"]
         modell = q.get("modell", "E16") if q.get("modell") in E.MODELLE else "E16"
-        sp = E.stil(q.get("schrift") or None, q.get("stil", ""))
-        laenge = _laenge(z, qr, int(q.get("laenge", -1)), None, modell, sp)
+        sp = E.stil(q.get("schrift") or None, q.get("stil", ""), q.get("symbol") or None)
+        alle = _extras(q, z if (z != ["Vorschau"] or not sp.symbol) else [])
+        z = alle[0]
+        laenge = max(_laenge(x, qr, int(q.get("laenge", -1)), None, modell, sp) for x in alle)
         _, img = E.druckbild(modell, z, laenge, False, qr, schrift=sp)
     except Exception as e:
         return web.json_response({"fehler": str(e)}, status=400)
     b = io.BytesIO()
     E.vorschau_bild(img, q.get("band", "weiß")).save(b, "PNG")
     return web.Response(body=b.getvalue(), content_type="image/png",
-                        headers={"X-Laenge-mm": str(laenge), "Cache-Control": "no-store"})
+                        headers={"X-Laenge-mm": str(laenge), "X-Anzahl": str(len(alle)), "Cache-Control": "no-store"})
 
 
 def _auftrag(verb, auftrag, melden):
@@ -152,17 +166,18 @@ def _auftrag(verb, auftrag, melden):
         return {"status": p.status(), "rolle": p.material()}
     z = _zeilen(auftrag.get("text", ""), int(auftrag.get("zeilen", 0)))
     qr = auftrag.get("qr") or None
-    if not z and not qr:
+    sp = E.stil(auftrag.get("schrift") or None, auftrag.get("stil", ""), auftrag.get("symbol") or None)
+    alle = _extras(auftrag, z)
+    if not alle[0] and not qr and not sp.symbol:
         raise ValueError("Kein Text und kein QR-Inhalt.")
     melden("Rolle abfragen …")
     rolle = p.material() or {}
-    sp = E.stil(auftrag.get("schrift") or None, auftrag.get("stil", ""))
-    laenge = _laenge(z, qr, int(auftrag.get("laenge", -1)), rolle, p.modell, sp)
-    img, _ = E.druckbild(p.modell, z, laenge, False, qr, rolle, sp)
-    spalten = E.druckspalten(p.modell, img)
-    melden(f"Druckt {laenge} mm …")
-    p.drucken(spalten, int(auftrag.get("dichte", 4)))
-    return {"gedruckt": True, "laenge_mm": laenge, "status": p.status()}
+    laenge = max(_laenge(x, qr, int(auftrag.get("laenge", -1)), rolle, p.modell, sp) for x in alle)
+    for i, zz in enumerate(alle):
+        img, _ = E.druckbild(p.modell, zz, laenge, False, qr, rolle, sp)
+        melden(f"Druckt {laenge} mm …" if len(alle) == 1 else f"Druckt {i + 1} von {len(alle)} ({laenge} mm) …")
+        p.drucken(E.druckspalten(p.modell, img), int(auftrag.get("dichte", 4)))
+    return {"gedruckt": True, "laenge_mm": laenge, "anzahl": len(alle), "status": p.status()}
 
 
 async def ws_handler(req):
@@ -212,6 +227,7 @@ def main():
     app.router.add_get("/farben", farben)
     app.router.add_get("/schriften", schriften)
     app.router.add_get("/stile", stile)
+    app.router.add_get("/symbole", symbole)
     app.router.add_post("/band", band)
     app.router.add_get("/ws", ws_handler)
     app.router.add_get("/{name}", datei)

@@ -26,6 +26,14 @@ input_text:
     name: Etikett-Vorschau
     icon: mdi:image-outline
     max: 100
+  etikett_symbol:
+    name: Symbol (z. B. Schneeflocke)
+    icon: mdi:emoticon-outline
+    max: 60
+  etikett_nummer:
+    name: 'Nummer (z. B. 1-8, # im Text)'
+    icon: mdi:numeric
+    max: 10
 input_select:
   etikett_drucker:
     name: Etikettendrucker
@@ -79,6 +87,27 @@ input_select:
     icon: mdi:history
     options:
     - –
+  etikett_datum_vorsatz:
+    name: Datum-Vorsatz
+    icon: mdi:calendar-edit
+    options:
+    - nur Datum
+    - Eingefroren
+    - Abgefüllt
+    - Geöffnet
+    - Gekauft
+    - Haltbar bis
+  etikett_datum_tage:
+    name: Datum + Tage
+    icon: mdi:calendar-plus
+    options:
+    - heute
+    - +1 Woche
+    - +1 Monat
+    - +3 Monate
+    - +6 Monate
+    - +1 Jahr
+    - +2 Jahre
 input_boolean:
   etikett_stil_gross:
     name: Großbuchstaben
@@ -104,12 +133,17 @@ input_boolean:
   etikett_stil_rahmen:
     name: Rahmen
     icon: mdi:border-all-variant
+  etikett_datum:
+    name: Datum dazu
+    icon: mdi:calendar-today
 shell_command:
-  etikett_drucken: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --schrift '{{ schrift | default('') }}' --stil '{{ stil | default('Fett') }}' --laenge {{ laenge | int(0) }}
-    --zeilen {{ zeilen | int(0) }} --qr '{{ qr | default('') }}' --text '{{ text }}'
+  etikett_drucken: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --schrift '{{ schrift | default('') }}' --stil '{{ stil | default('Fett') }}' --symbol '{{ symbol | default('')
+    }}' --nummer '{{ nummer | default('') }}' --datum '{{ datum | default('-') }}' --tage {{ tage | int(0) }} --laenge {{ laenge | int(0) }} --zeilen {{ zeilen | int(0) }} --qr '{{ qr | default('') }}'
+    --text '{{ text }}'
   etikett_status: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --status --json
-  etikett_vorschau: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --schrift '{{ schrift | default('') }}' --stil '{{ stil | default('Fett') }}' --vorschau --ausgabe /config/www/etikett_vorschau.png
-    --laenge {{ laenge | int(0) }} --zeilen {{ zeilen | int(0) }} --qr '{{ qr | default('') }}' --text '{{ text }}'
+  etikett_vorschau: python3 /config/etikett/etikett.py --drucker '{{ drucker | default('') }}' --schrift '{{ schrift | default('') }}' --stil '{{ stil | default('Fett') }}' --symbol '{{ symbol | default('')
+    }}' --nummer '{{ nummer | default('') }}' --datum '{{ datum | default('-') }}' --tage {{ tage | int(0) }} --vorschau --ausgabe /config/www/etikett_vorschau.png --laenge {{ laenge | int(0) }} --zeilen
+    {{ zeilen | int(0) }} --qr '{{ qr | default('') }}' --text '{{ text }}'
   etikett_band: python3 /config/etikett/etikett.py --drucker '{{ drucker }}' --band '{{ band }}'
   etikett_liste: python3 /config/etikett/etikett.py --liste
 template:
@@ -173,6 +207,31 @@ script:
           die Häkchen auf der Startseite).'
         selector:
           text: {}
+      symbol:
+        name: Symbol
+        description: 'Nur wenn der Benutzer ein Symbol möchte: deutscher Name (Schneeflocke, Achtung, Strom, Kiste, Kabel, Besteck, Medizin, Geschenk, Herz …) oder ein Material-Design-Icon-Name (z. B. "mdi:snowflake").
+          Sonst weglassen.'
+        selector:
+          text: {}
+      nummer:
+        name: Fortlaufende Nummer
+        description: Nur für mehrere nummerierte Etiketten, z. B. "1-8" oder "01-20" (höchstens 50). Ein "#" im Text markiert die Stelle der Nummer, sonst kommt sie ans Ende. Vor dem Drucken die Anzahl
+          nennen.
+        selector:
+          text: {}
+      datum:
+        name: Datum
+        description: 'Nur wenn der Benutzer ein Datum möchte: "ja" für nur das Datum, oder ein Vorsatz wie "Eingefroren", "Abgefüllt", "Geöffnet", "Gekauft", "Haltbar bis". Sonst weglassen (dann gilt die
+          Startseite).'
+        selector:
+          text: {}
+      tage:
+        name: Tage dazu
+        description: Tage zum heutigen Datum dazuzählen, z. B. 90 bei "Haltbar bis" in drei Monaten. Nur mit datum.
+        selector:
+          number:
+            min: 0
+            max: 1000
       drucker:
         name: Drucker oder Bandfarbe
         description: 'Nur wenn der Benutzer es nennt: Bandfarbe ("gelb", "blau", "weiß") oder Druckername aus drucker.json. Sonst weglassen.'
@@ -186,6 +245,14 @@ script:
         q: '{{ (qr | default('''')) | replace("''", '''') | trim }}'
     - action: shell_command.etikett_drucken
       data:
+        symbol: '{% if symbol is defined and symbol | trim %}{{ symbol | replace("''", '''') | trim }}{% else %}{{ states(''input_text.etikett_symbol'') | replace(''unknown'', '''') | replace(''unavailable'',
+          '''') | replace("''", '''') | trim }}{% endif %}'
+        nummer: '{% if nummer is defined and nummer | string | trim %}{{ nummer | string | replace("''", '''') | trim }}{% else %}{{ states(''input_text.etikett_nummer'') | replace(''unknown'', '''') |
+          replace(''unavailable'', '''') | replace("''", '''') | trim }}{% endif %}'
+        datum: '{% if datum is defined %}{{ '''' if datum | lower in [''ja'', ''true'', ''heute'', ''''] else datum | replace("''", '''') }}{% else %}{% if is_state(''input_boolean.etikett_datum'', ''on'')
+          %}{% set v = states(''input_select.etikett_datum_vorsatz'') %}{{ '''' if v in [''nur Datum'', ''unknown'', ''unavailable''] else v }}{% else %}-{% endif %}{% endif %}'
+        tage: '{% if tage is defined %}{{ tage | int(0) }}{% else %}{{ {''+1 Woche'': 7, ''+1 Monat'': 30, ''+3 Monate'': 90, ''+6 Monate'': 180, ''+1 Jahr'': 365, ''+2 Jahre'': 730}.get(states(''input_select.etikett_datum_tage''),
+          0) }}{% endif %}'
         drucker: '{{ d }}'
         stil: '{% if stil is defined and stil | trim %}{{ stil | replace("''", '''') | trim }}{% else %}{% set m = {''gross'': ''Großbuchstaben'', ''fett'': ''Fett'', ''kursiv'': ''Kursiv'', ''schmal'':
           ''Schmal'', ''breit'': ''Breit'', ''spiegel'': ''Spiegelverkehrt'', ''negativ'': ''Negativ'', ''rahmen'': ''Rahmen''} %}{% set ns = namespace(l=[]) %}{% for k, n in m.items() %}{% if is_state(''input_boolean.etikett_stil_''
@@ -298,6 +365,11 @@ script:
       - stop: kein Text
     - action: shell_command.etikett_vorschau
       data:
+        symbol: '{{ states(''input_text.etikett_symbol'') | replace(''unknown'', '''') | replace(''unavailable'', '''') | replace("''", '''') | trim }}'
+        nummer: '{{ states(''input_text.etikett_nummer'') | replace(''unknown'', '''') | replace(''unavailable'', '''') | replace("''", '''') | trim }}'
+        datum: '{% if is_state(''input_boolean.etikett_datum'', ''on'') %}{% set v = states(''input_select.etikett_datum_vorsatz'') %}{{ '''' if v in [''nur Datum'', ''unknown'', ''unavailable''] else v
+          }}{% else %}-{% endif %}'
+        tage: '{{ {''+1 Woche'': 7, ''+1 Monat'': 30, ''+3 Monate'': 90, ''+6 Monate'': 180, ''+1 Jahr'': 365, ''+2 Jahre'': 730}.get(states(''input_select.etikett_datum_tage''), 0) }}'
         stil: '{% set m = {''gross'': ''Großbuchstaben'', ''fett'': ''Fett'', ''kursiv'': ''Kursiv'', ''schmal'': ''Schmal'', ''breit'': ''Breit'', ''spiegel'': ''Spiegelverkehrt'', ''negativ'': ''Negativ'',
           ''rahmen'': ''Rahmen''} %}{% set ns = namespace(l=[]) %}{% for k, n in m.items() %}{% if is_state(''input_boolean.etikett_stil_'' ~ k, ''on'') %}{% set ns.l = ns.l + [n] %}{% endif %}{% endfor
           %}{{ ns.l | join('','') }}'
@@ -567,6 +639,11 @@ automation:
     - input_boolean.etikett_stil_negativ
     - input_boolean.etikett_stil_rahmen
     - input_text.etikett_qr
+    - input_text.etikett_symbol
+    - input_text.etikett_nummer
+    - input_boolean.etikett_datum
+    - input_select.etikett_datum_vorsatz
+    - input_select.etikett_datum_tage
   actions:
   - action: script.etikett_vorschau
   mode: restart

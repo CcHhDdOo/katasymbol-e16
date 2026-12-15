@@ -91,6 +91,28 @@ cards:
       action: toggle
     icon_tap_action:
       action: toggle
+- type: entities
+  entities:
+  - entity: input_text.etikett_symbol
+    name: Symbol
+  - entity: input_text.etikett_nummer
+    name: Nummer (z. B. 1-8)
+  - entity: input_boolean.etikett_datum
+    name: Datum dazu
+  - type: conditional
+    conditions:
+    - entity: input_boolean.etikett_datum
+      state: 'on'
+    row:
+      entity: input_select.etikett_datum_vorsatz
+      name: Vorsatz
+  - type: conditional
+    conditions:
+    - entity: input_boolean.etikett_datum
+      state: 'on'
+    row:
+      entity: input_select.etikett_datum_tage
+      name: Datum
 - type: markdown
   grid_options:
     columns: full
