@@ -147,7 +147,9 @@ async def vorschau(req):
             z = ["Vorschau"]
         modell = q.get("modell", "E16") if q.get("modell") in E.MODELLE else "E16"
         sp = E.stil(q.get("schrift") or None, q.get("stil", ""), q.get("symbol") or None)
-        alle = _extras(q, z if (z != ["Vorschau"] or not sp.symbol) else [])
+        platzhalter = z == ["Vorschau"] and not q.get("text", "").strip()
+        extra = sp.symbol or q.get("nummer") or str(q.get("mit_datum", "")).lower() in ("1", "true", "on")
+        alle = _extras(q, [] if (platzhalter and extra) else z)
         z = alle[0]
         laenge = max(_laenge(x, qr, int(q.get("laenge", -1)), None, modell, sp) for x in alle)
         _, img = E.druckbild(modell, z, laenge, False, qr, schrift=sp)
