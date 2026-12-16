@@ -127,7 +127,7 @@ cards:
 - type: button
   grid_options:
     columns: full
-    rows: 1
+    rows: auto
   name: Etikett drucken
   icon: mdi:printer
   show_state: false
@@ -136,6 +136,7 @@ cards:
     perform_action: script.etikett_feld_drucken
   hold_action:
     action: none
+  icon_height: 26px
 - type: markdown
   grid_options:
     columns: full
@@ -162,6 +163,7 @@ cards:
     perform_action: script.etikett_felder_leeren
   hold_action:
     action: none
+  icon_height: 22px
 - type: button
   name: Aus Verlauf löschen
   icon: mdi:delete-outline
@@ -174,6 +176,7 @@ cards:
     perform_action: script.etikett_verlauf_loeschen
   hold_action:
     action: none
+  icon_height: 22px
 - type: tile
   entity: sensor.etikettendrucker_akku
   name: Akku (antippen = abfragen)
