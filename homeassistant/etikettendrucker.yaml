@@ -335,13 +335,6 @@ script:
         entity_id: input_text.etikett_meldung
       data:
         value: '✅ Gedruckt um {{ now().strftime(''%H:%M'') }}: {{ roh[:150] }}'
-    - action: input_text.set_value
-      target:
-        entity_id:
-        - input_text.etikett_text
-        - input_text.etikett_qr
-      data:
-        value: ''
   etikett_vorschau:
     alias: Etikett-Vorschau erzeugen
     icon: mdi:image-outline

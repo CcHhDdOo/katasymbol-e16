@@ -6,17 +6,84 @@ cards:
   heading: Etikettendrucker
   icon: mdi:label-outline
 - type: entities
+  grid_options: &id001
+    columns: full
+  entities:
+  - entity: input_text.etikett_text
+    name: Text (neue Zeile mit //)
+  - entity: input_text.etikett_qr
+    name: 'QR-Code (optional: Link oder Text)'
+- type: markdown
   grid_options:
     columns: full
+  content: '{% set roh = states(''input_text.etikett_vorschau'') %}{% if roh in ['''', ''unknown'', ''unavailable''] %}**Vorschau**
+
+
+    <ha-alert alert-type="info">Nach dem Tippen hier antippen – dann erscheint die Vorschau.</ha-alert>{% else %}{% set v = roh.split('' · '') %}{% set mm = v[0].split('' '')[0] | int(50) %}**Vorschau**
+    · {{ v[0] }} · *zum Aktualisieren hier antippen*
+
+
+    <img src="/local/etikett_vorschau.png?v={{ v[1] if v | count > 1 else 0 }}" width="{{ [mm, 100] | min }}%">{% endif %}'
+- type: button
+  grid_options:
+    columns: full
+    rows: auto
+  name: Etikett drucken
+  icon: mdi:printer
+  show_state: false
+  tap_action:
+    action: perform-action
+    perform_action: script.etikett_feld_drucken
+  hold_action:
+    action: none
+  icon_height: 26px
+- type: markdown
+  grid_options:
+    columns: full
+  content: '{{ states(''input_text.etikett_meldung'') }}'
+  visibility:
+  - condition: state
+    entity: input_text.etikett_meldung
+    state_not: ''
+- type: entities
+  grid_options:
+    columns: full
+  entities:
+  - entity: input_select.etikett_verlauf
+    name: Verlauf (antippen zum Übernehmen)
+- type: button
+  name: Felder leeren
+  icon: mdi:eraser
+  show_state: false
+  grid_options:
+    columns: 6
+    rows: 1
+  tap_action:
+    action: perform-action
+    perform_action: script.etikett_felder_leeren
+  hold_action:
+    action: none
+  icon_height: 22px
+- type: button
+  name: Aus Verlauf löschen
+  icon: mdi:delete-outline
+  show_state: false
+  grid_options:
+    columns: 6
+    rows: 1
+  tap_action:
+    action: perform-action
+    perform_action: script.etikett_verlauf_loeschen
+  hold_action:
+    action: none
+  icon_height: 22px
+- type: entities
+  grid_options: *id001
   entities:
   - entity: input_select.etikett_drucker
     name: Drucker
   - entity: input_select.etikett_band
     name: Eingelegte Bandfarbe (nach Bandwechsel umstellen)
-  - entity: input_text.etikett_text
-    name: Text (neue Zeile mit //)
-  - entity: input_text.etikett_qr
-    name: 'QR-Code (optional: Link oder Text)'
   - entity: input_select.etikett_zeilen
     name: Zeilen
   - entity: input_select.etikett_lange
@@ -113,70 +180,6 @@ cards:
     row:
       entity: input_select.etikett_datum_tage
       name: Datum
-- type: markdown
-  grid_options:
-    columns: full
-  content: '{% set roh = states(''input_text.etikett_vorschau'') %}{% if roh in ['''', ''unknown'', ''unavailable''] %}**Vorschau**
-
-
-    <ha-alert alert-type="info">Nach dem Tippen hier antippen – dann erscheint die Vorschau.</ha-alert>{% else %}{% set v = roh.split('' · '') %}{% set mm = v[0].split('' '')[0] | int(50) %}**Vorschau**
-    · {{ v[0] }} · *zum Aktualisieren hier antippen*
-
-
-    <img src="/local/etikett_vorschau.png?v={{ v[1] if v | count > 1 else 0 }}" width="{{ [mm, 100] | min }}%">{% endif %}'
-- type: button
-  grid_options:
-    columns: full
-    rows: auto
-  name: Etikett drucken
-  icon: mdi:printer
-  show_state: false
-  tap_action:
-    action: perform-action
-    perform_action: script.etikett_feld_drucken
-  hold_action:
-    action: none
-  icon_height: 26px
-- type: markdown
-  grid_options:
-    columns: full
-  content: '{{ states(''input_text.etikett_meldung'') }}'
-  visibility:
-  - condition: state
-    entity: input_text.etikett_meldung
-    state_not: ''
-- type: entities
-  grid_options:
-    columns: full
-  entities:
-  - entity: input_select.etikett_verlauf
-    name: Verlauf (antippen zum Übernehmen)
-- type: button
-  name: Felder leeren
-  icon: mdi:eraser
-  show_state: false
-  grid_options:
-    columns: 6
-    rows: 1
-  tap_action:
-    action: perform-action
-    perform_action: script.etikett_felder_leeren
-  hold_action:
-    action: none
-  icon_height: 22px
-- type: button
-  name: Aus Verlauf löschen
-  icon: mdi:delete-outline
-  show_state: false
-  grid_options:
-    columns: 6
-    rows: 1
-  tap_action:
-    action: perform-action
-    perform_action: script.etikett_verlauf_loeschen
-  hold_action:
-    action: none
-  icon_height: 22px
 - type: tile
   entity: sensor.etikettendrucker_akku
   name: Akku (antippen = abfragen)
